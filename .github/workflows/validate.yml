@@ -33,6 +33,17 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y bubblewrap htop socat
+          if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = 1 ]; then
+            if ! /usr/bin/bwrap --unshare-all --unshare-user --disable-userns --ro-bind / / -- /usr/bin/true; then
+              sudo apparmor_parser -r <<'PROFILE'
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile shellless-ci-bubblewrap /usr/bin/bwrap flags=(unconfined) {
+            userns,
+          }
+          PROFILE
+            fi
+          fi
       - name: Test authorization, transport, and confinement
         run: |
           go test -race ./...
@@ -61,6 +72,7 @@ jobs:
             "$work/release/shellless-agent-linux-$ARCH" "$work/allowed"
           scripts/check-systemd-linux "$work/release/shellless-linux-$ARCH" \
             "$work/release/shellless-agent-linux-$ARCH"
+          cat "$work/release/manifest.txt" >> "$GITHUB_STEP_SUMMARY"
 
   windows-cli:
     name: Windows CLI build

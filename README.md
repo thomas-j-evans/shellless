@@ -30,10 +30,19 @@ selected before copying or running the executables:
 scripts/verify-linux amd64 v0.1.0 allowed_signers dist-amd64
 ```
 
-A release maintainer should build and sign from the exact reviewed source with
-a dedicated release key held outside the repository. The validation workflow
-uses throwaway keys and tests the native binaries on Ubuntu 24.04 runners.
-Use the production public key through a separately authenticated channel.
+The validation workflow signs its trial packages with throwaway keys, tests
+them on native Ubuntu 24.04 runners, and records the tested hashes in the
+successful jobs' summaries. A release maintainer can compare those hashes with
+a verified local candidate and copy the two executables and the notices archive
+into a fresh directory. Sign those exact bytes on a trusted machine:
+
+```sh
+scripts/sign-linux amd64 v0.1.0 /secure/path/to/release-key unsigned-amd64
+```
+
+Use a dedicated signing key kept outside the repository and CI. An SSH-agent-
+backed public key path also works. Distribute the production allowed signers
+file through a separately authenticated channel.
 
 The binaries use the Linux kernel and have no dynamic loader or shared-library
 dependencies. Signature verification uses a trusted verifier on the target.

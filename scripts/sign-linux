@@ -1,0 +1,48 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -ne 4 ]; then
+    echo "usage: scripts/sign-linux {amd64|arm64} VERSION SIGNING_KEY UNSIGNED_PACKAGE_DIRECTORY" >&2
+    exit 2
+fi
+case "$1" in
+    amd64) machine='Advanced Micro Devices X86-64' ;;
+    arm64) machine='AArch64' ;;
+    *) echo "unsupported Linux architecture: $1" >&2; exit 2 ;;
+esac
+case "$2" in
+    *[!a-zA-Z0-9.+-]*) exit 2 ;;
+    v[0-9]*) ;;
+    *) echo "use a release version beginning with v and a digit" >&2; exit 2 ;;
+esac
+arch=$1
+version=$2
+key=$3
+case "$key" in
+    /*) ;;
+    *) key="$PWD/$key" ;;
+esac
+cd "$4"
+
+for file in manifest.txt manifest.txt.sig "shellless-linux-$arch.sig" "shellless-agent-linux-$arch.sig"; do
+    if [ -e "$file" ]; then
+        echo "use a fresh unsigned package directory; $file already exists" >&2
+        exit 1
+    fi
+done
+for role in shellless shellless-agent; do
+    artifact="$role-linux-$arch"
+    elf=$(LC_ALL=C readelf -h -l -d "$artifact")
+    actual_machine=$(printf '%s\n' "$elf" | sed -n 's/^[[:space:]]*Machine:[[:space:]]*//p')
+    if [ "$actual_machine" != "$machine" ] ||
+        printf '%s\n' "$elf" | grep -Eq 'INTERP|NEEDED'; then
+        echo "unexpected architecture, dynamic loader, or library in $artifact" >&2
+        exit 1
+    fi
+done
+hashes=$(sha256sum "shellless-linux-$arch" "shellless-agent-linux-$arch" "notices-linux-$arch.tar.gz")
+for role in shellless shellless-agent; do
+    ssh-keygen -Y sign -f "$key" -n shellless-release "$role-linux-$arch"
+done
+printf 'shellless %s linux/%s\n%s\n' "$version" "$arch" "$hashes" > manifest.txt
+ssh-keygen -Y sign -f "$key" -n shellless-manifest manifest.txt
