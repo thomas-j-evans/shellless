@@ -1,0 +1,31 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -ne 1 ] || [ ! -d "$1" ]; then
+    echo "usage: scripts/check-fixtures EXISTING_PRIVATE_DIRECTORY" >&2
+    exit 2
+fi
+work=$1
+for role in host client operator approver receipt; do
+    ssh-keygen -q -t ed25519 -N '' -f "$work/$role"
+    chmod 600 "$work/$role"
+done
+python3 - "$work" <<'PY'
+import base64, json, pathlib, sys, time
+work = pathlib.Path(sys.argv[1])
+def key(role):
+    fields = (work / (role + ".pub")).read_text().split()
+    blob = base64.b64decode(fields[1])
+    return base64.b64encode(blob[-32:]).decode()
+policy = {
+    "realm": "validation", "target": "local", "epoch": 1,
+    "expires_at": int(time.time()) + 600,
+    "operators": {"alice": key("operator")},
+    "approvers": {"bob": key("approver")},
+    "operations": {
+        operation: {"operators": ["alice"], "approvers": ["bob"], "quorum": 1, "arguments": []}
+        for operation in ("uptime", "htop")
+    },
+}
+(work / "policy.json").write_text(json.dumps(policy))
+PY

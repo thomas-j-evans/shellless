@@ -1,0 +1,31 @@
+#!/bin/sh
+set -eu
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+cat > "$work/probe.c" <<'SOURCE'
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdio.h>
+#include <sys/resource.h>
+#include <sys/socket.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+int main(void) {
+    if (kill(getpid(), 0) != -1 || errno != EPERM) return 1;
+    if (setpriority(PRIO_PROCESS, 0, 1) != -1 || errno != EPERM) return 2;
+    if (socket(AF_INET, SOCK_STREAM, 0) != -1 || errno != EPERM) return 3;
+    if (fork() != -1 || errno != EPERM) return 4;
+    if (access("/bin/sh", F_OK) == 0) return 5;
+    if (open("/proc/uptime", O_WRONLY) != -1) return 6;
+    if (open("/proc/uptime", O_RDONLY) == -1) return 7;
+    if (open("/etc/shadow", O_RDONLY) != -1) return 8;
+    puts("monitor confinement verified");
+    return 0;
+}
+SOURCE
+cc -O2 -Wall -Wextra -Werror "$work/probe.c" -o "$work/probe"
+SHELLLESS_TEST_MONITOR=1 SHELLLESS_MONITOR_TEST_PROBE="$work/probe" go test -count=1 -v ./internal/monitor

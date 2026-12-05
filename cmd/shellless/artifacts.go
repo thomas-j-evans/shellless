@@ -1,0 +1,148 @@
+package main
+
+import (
+	"crypto/ed25519"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+
+	"os"
+	"slices"
+	"time"
+
+	"github.com/thomas-j-evans/shellless/internal/authorization"
+	"github.com/thomas-j-evans/shellless/internal/localfiles"
+	"github.com/thomas-j-evans/shellless/internal/protocol"
+)
+
+func propose(args []string) error {
+	flags := flag.NewFlagSet("propose", flag.ContinueOnError)
+	policyPath := flags.String("policy", "", "endpoint policy snapshot")
+	keyPath := flags.String("key", "", "operator Ed25519 private key")
+	operator := flags.String("operator", "", "operator ID")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if *operator == "" || *keyPath == "" || *policyPath == "" || flags.NArg() != 1 {
+		return errors.New("usage: shellless propose -policy FILE -key PRIVATE_KEY -operator ID OPERATION")
+	}
+	var policy authorization.Policy
+	if err := localfiles.LoadJSON(*policyPath, &policy); err != nil {
+		return err
+	}
+	key, err := localfiles.SigningKey(*keyPath)
+	if err != nil {
+		return err
+	}
+	operation, ok := policy.Operations[flags.Arg(0)]
+	if !ok || !slices.Contains(operation.Operators, *operator) {
+		return errors.New("operation unavailable to operator")
+	}
+	if !key.Public().(ed25519.PublicKey).Equal(policy.Operators[*operator]) {
+		return errors.New("operator key does not match policy")
+	}
+	digest, err := policy.Digest()
+	if err != nil {
+		return err
+	}
+	id, err := protocol.NewRequestID()
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	proposal, err := (protocol.Proposal{
+		Version: protocol.Version, ID: id, Realm: policy.Realm, Target: policy.Target,
+		Operator: *operator, Policy: digest, Operation: flags.Arg(0), Arguments: operation.Arguments,
+		IssuedAt: now.Unix(), ExpiresAt: now.Add(2 * time.Minute).Unix(),
+	}).Sign(key)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(proposal)
+}
+
+func decide(choice string, args []string) error {
+	flags := flag.NewFlagSet(choice, flag.ContinueOnError)
+	policyPath := flags.String("policy", "", "endpoint policy snapshot")
+	keyPath := flags.String("key", "", "approver Ed25519 private key")
+	approver := flags.String("approver", "", "approver ID")
+	expect := flags.String("digest", "", "proposal digest from inspect")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if *approver == "" || *keyPath == "" || *policyPath == "" || *expect == "" || flags.NArg() != 1 {
+		return fmt.Errorf("usage: shellless %s -policy FILE -key PRIVATE_KEY -approver ID -digest HEX PROPOSAL", choice)
+	}
+	var policy authorization.Policy
+	if err := localfiles.LoadJSON(*policyPath, &policy); err != nil {
+		return err
+	}
+	proposal, digest, err := loadProposal(flags.Arg(0))
+	if err != nil {
+		return err
+	}
+	if *expect != fmt.Sprintf("%x", digest) {
+		return errors.New("proposal digest does not match the inspected proposal")
+	}
+	policyDigest, err := policy.Digest()
+	if err != nil {
+		return err
+	}
+	if proposal.Body.Policy != policyDigest || proposal.Body.Realm != policy.Realm || proposal.Body.Target != policy.Target {
+		return errors.New("proposal does not match endpoint policy")
+	}
+	if err := proposal.Verify(policy.Operators[proposal.Body.Operator]); err != nil {
+		return err
+	}
+	operation, ok := policy.Operations[proposal.Body.Operation]
+	if !ok || !slices.Contains(operation.Approvers, *approver) ||
+		!slices.Contains(operation.Operators, proposal.Body.Operator) ||
+		!slices.Equal(operation.Arguments, proposal.Body.Arguments) {
+		return errors.New("proposal or approver denied by policy")
+	}
+	key, err := localfiles.SigningKey(*keyPath)
+	if err != nil {
+		return err
+	}
+	pub := key.Public().(ed25519.PublicKey)
+	if !pub.Equal(policy.Approvers[*approver]) {
+		return errors.New("approver key does not match policy")
+	}
+	if *approver == proposal.Body.Operator || pub.Equal(policy.Operators[proposal.Body.Operator]) {
+		return errors.New("operators cannot decide their own proposals")
+	}
+	decision, err := (protocol.Decision{
+		Version: protocol.Version, Proposal: digest, Approver: *approver, Choice: choice,
+	}).Sign(key)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(decision)
+}
+
+func inspect(args []string) error {
+	if len(args) != 1 {
+		return errors.New("usage: shellless inspect PROPOSAL")
+	}
+	proposal, digest, err := loadProposal(args[0])
+	if err != nil {
+		return err
+	}
+	output := struct {
+		Digest   string            `json:"digest"`
+		Proposal protocol.Proposal `json:"proposal"`
+	}{fmt.Sprintf("%x", digest), proposal.Body}
+	encoder := json.NewEncoder(os.Stdout)
+	encoder.SetIndent("", "  ")
+	return encoder.Encode(output)
+}
+
+func loadProposal(path string) (protocol.Signed[protocol.Proposal], [32]byte, error) {
+	var proposal protocol.Signed[protocol.Proposal]
+	if err := localfiles.LoadJSON(path, &proposal); err != nil {
+		return proposal, [32]byte{}, err
+	}
+	digest, err := protocol.Digest(proposal)
+	return proposal, digest, err
+}

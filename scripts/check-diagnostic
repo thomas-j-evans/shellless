@@ -1,0 +1,168 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
+    echo "usage: scripts/check-diagnostic SIGNED_CLIENT SIGNED_AGENT [SOCAT_PATH]" >&2
+    exit 2
+fi
+
+client=$1
+agent=$2
+stream=${3-}
+work=$(mktemp -d)
+pid=
+cleanup() {
+    if [ -n "$pid" ]; then
+        kill "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+    fi
+    rm -rf "$work"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+"$(dirname "$0")/check-fixtures" "$work"
+
+run_agent() {
+    "$agent" -state "$work/state.db" -policy "$work/policy.json" -receipt-key "$work/receipt" "$@"
+}
+start_agent() {
+    : > "$work/agent.log"
+    monitor=false
+    if [ "${SHELLLESS_CHECK_MONITOR:-0}" = 1 ]; then monitor=true; fi
+    "$agent" -state "$work/state.db" -policy "$work/policy.json" -receipt-key "$work/receipt" \
+        -enable-monitor="$monitor" -host-key "$work/host" -client-key "$work/client.pub" -listen 127.0.0.1:0 > "$work/agent.log" 2>&1 &
+    pid=$!
+    for attempt in 1 2 3 4 5; do
+        address=$(sed -n 's/.*listening on //p' "$work/agent.log")
+        if [ -n "$address" ]; then
+            awk -v host="[127.0.0.1]:${address##*:}" '{print host, $1, $2}' "$work/host.pub" > "$work/known_hosts"
+            return
+        fi
+        if ! kill -0 "$pid" 2>/dev/null; then
+            break
+        fi
+        sleep 1
+    done
+    cat "$work/agent.log" >&2
+    return 1
+}
+submit() {
+    "$client" submit -identity "$work/client" -known-hosts "$work/known_hosts" \
+        -receipt-key "$work/receipt.pub" -address "$address" "$@"
+}
+
+run_agent -init-state
+"$client" propose -policy "$work/policy.json" -key "$work/operator" -operator alice uptime > "$work/proposal.json"
+"$client" inspect "$work/proposal.json" > "$work/inspection.json"
+digest=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["digest"])' "$work/inspection.json")
+for choice in approve reject; do
+    "$client" "$choice" -policy "$work/policy.json" -key "$work/approver" -approver bob \
+        -digest "$digest" "$work/proposal.json" > "$work/$choice.json"
+done
+start_agent
+if submit "$work/proposal.json" "$work/reject.json" > "$work/result.json" 2> "$work/rejection"; then
+    echo "agent accepted a signed rejection" >&2
+    exit 1
+fi
+grep -q 'proposal rejected' "$work/rejection"
+submit "$work/proposal.json" "$work/approve.json" > "$work/result.json"
+kill "$pid"
+wait "$pid" || true
+pid=
+start_agent
+submit "$work/proposal.json" "$work/approve.json" > "$work/retry.json"
+cmp "$work/result.json" "$work/retry.json"
+"$client" receipt -identity "$work/client" -known-hosts "$work/known_hosts" -address "$address" \
+    -receipt-key "$work/receipt.pub" -key "$work/operator" "$work/proposal.json" > "$work/lookup.json"
+cmp "$work/result.json" "$work/lookup.json"
+if "$client" receipt -identity "$work/client" -known-hosts "$work/known_hosts" -address "$address" \
+    -receipt-key "$work/receipt.pub" -key "$work/approver" "$work/proposal.json" \
+    > "$work/wrong-lookup" 2>&1; then
+    echo "receipt lookup accepted a different operator key" >&2
+    exit 1
+fi
+grep -q 'receipt lookup denied' "$work/wrong-lookup"
+if [ -n "$stream" ]; then
+    submit -stream "$stream" -stream-arg=- -stream-arg="TCP:$address" \
+        "$work/proposal.json" "$work/approve.json" > "$work/relay.json"
+    cmp "$work/result.json" "$work/relay.json"
+    if "$client" -identity "$work/client" -known-hosts "$work/known_hosts" \
+        -address "127.0.0.1:1" -stream "$stream" -stream-arg=- -stream-arg="TCP:$address" \
+        > "$work/untrusted" 2>&1; then
+        echo "relay bypassed logical host identity verification" >&2
+        exit 1
+    fi
+    grep -q 'knownhosts: key is unknown' "$work/untrusted"
+    echo "Verified external byte-stream route and host identity check"
+fi
+python3 - "$work/result.json" <<'PY'
+import base64, json, sys
+with open(sys.argv[1]) as data:
+    result = json.load(data)
+assert result["receipt"]["body"]["outcome"] == "completed"
+uptime, idle = map(float, base64.b64decode(result["stdout"]).split())
+assert uptime >= 0 and idle >= 0
+print("Verified uptime receipt, rejection, restart retry and authenticated lookup")
+PY
+if [ "${SHELLLESS_CHECK_MONITOR:-0}" = 1 ]; then
+    "$client" propose -policy "$work/policy.json" -key "$work/operator" -operator alice htop > "$work/monitor.json"
+    "$client" inspect "$work/monitor.json" > "$work/inspection.json"
+    digest=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["digest"])' "$work/inspection.json")
+    "$client" approve -policy "$work/policy.json" -key "$work/approver" -approver bob \
+        -digest "$digest" "$work/monitor.json" > "$work/monitor-approval.json"
+    python3 - "$client" "$work" "$address" <<'PY'
+import errno, fcntl, hashlib, json, os, pathlib, pty, select, struct, subprocess, sys, termios, time
+
+client, directory, address = sys.argv[1:]
+work = pathlib.Path(directory)
+command = [client, "monitor", "-identity", work / "client", "-known-hosts", work / "known_hosts",
+           "-receipt-key", work / "receipt.pub", "-address", address, work / "monitor.json",
+           work / "monitor-approval.json"]
+
+def session(quit_on_screen):
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 26, 100, 0, 0))
+    child = subprocess.Popen(command, stdin=slave, stdout=slave, stderr=subprocess.PIPE)
+    os.close(slave)
+    output = bytearray()
+    quit_sent = False
+    deadline = time.monotonic() + 10
+    try:
+        while time.monotonic() < deadline:
+            ready, _, _ = select.select([master], [], [], max(0, deadline - time.monotonic()))
+            if not ready:
+                raise RuntimeError("monitor did not finish")
+            try:
+                chunk = os.read(master, 8192)
+            except OSError as exc:
+                if exc.errno != errno.EIO:
+                    raise
+                break
+            if not chunk:
+                break
+            output.extend(chunk)
+            if quit_on_screen and not quit_sent and b"Mem" in output:
+                fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 29, 105, 0, 0))
+                os.write(master, b"q")
+                quit_sent = True
+        _, stderr = child.communicate(timeout=2)
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+        os.close(master)
+    if child.returncode != 0:
+        raise RuntimeError(f"monitor failed: {stderr!r}, output: {output!r}")
+    return bytes(output), stderr
+
+data, audit = session(True)
+receipt = json.loads(audit.splitlines()[-1])
+assert b"Mem" in data and receipt["body"]["outcome"] == "completed"
+assert bytes(receipt["body"]["stdout"]) == hashlib.sha256(data).digest()
+data, audit = session(False)
+assert data == b"" and b"Stored receipt" in audit
+assert json.loads(audit.splitlines()[-1]) == receipt
+print("Verified approved htop over SSH, terminal output receipt, and cached replay")
+PY
+fi

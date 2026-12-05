@@ -1,0 +1,31 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -ne 4 ]; then
+    echo "usage: scripts/verify-linux {amd64|arm64} EXPECTED_VERSION ALLOWED_SIGNERS RELEASE_DIRECTORY" >&2
+    exit 2
+fi
+case "$1" in
+    amd64|arm64) ;;
+    *) echo "unsupported Linux architecture: $1" >&2; exit 2 ;;
+esac
+arch=$1
+version=$2
+signers=$3
+case "$signers" in
+    /*) ;;
+    *) signers="$PWD/$signers" ;;
+esac
+cd "$4"
+
+ssh-keygen -Y verify -f "$signers" -I shellless-release -n shellless-manifest -s manifest.txt.sig < manifest.txt
+for role in shellless shellless-agent; do
+    artifact="$role-linux-$arch"
+    ssh-keygen -Y verify -f "$signers" -I shellless-release -n shellless-release -s "$artifact.sig" < "$artifact"
+done
+expected=$(printf 'shellless %s linux/%s\n' "$version" "$arch")
+hashes=$(sha256sum "shellless-linux-$arch" "shellless-agent-linux-$arch" "notices-linux-$arch.tar.gz")
+if [ "$(cat manifest.txt)" != "$(printf '%s\n%s' "$expected" "$hashes")" ]; then
+    echo "release version, architecture, or binary hash does not match signed manifest" >&2
+    exit 1
+fi

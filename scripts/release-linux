@@ -1,0 +1,75 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -ne 4 ]; then
+    echo "usage: scripts/release-linux {amd64|arm64} VERSION SIGNING_KEY NEW_OUTPUT_DIRECTORY" >&2
+    exit 2
+fi
+case "$1" in
+    amd64|arm64) ;;
+    *) echo "unsupported Linux architecture: $1" >&2; exit 2 ;;
+esac
+case "$2" in
+    *[!a-zA-Z0-9.+-]*) exit 2 ;;
+    v[0-9]*) ;;
+    *) echo "use a release version beginning with v and a digit" >&2; exit 2 ;;
+esac
+arch=$1
+version=$2
+key=$3
+output=$4
+case "$key" in
+    /*) ;;
+    *) key="$PWD/$key" ;;
+esac
+
+mkdir "$output"
+export GOTOOLCHAIN=go$(sed -n 's/^go //p' go.mod)
+export GOOS=linux GOARCH="$arch" GOAMD64=v1 GOARM64=v8.0 CGO_ENABLED=0 GOFLAGS=
+for role in shellless shellless-agent; do
+    artifact="$output/$role-linux-$arch"
+    go build -mod=readonly -trimpath -buildvcs=false -o "$artifact" "./cmd/$role"
+    elf=$(LC_ALL=C readelf -l -d "$artifact")
+    if printf '%s\n' "$elf" | grep -Eq 'INTERP|NEEDED'; then
+        echo "unexpected dynamic loader or library in $artifact" >&2
+        exit 1
+    fi
+    ssh-keygen -Y sign -f "$key" -n shellless-release "$artifact"
+done
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+mkdir -p "$work/notices/go"
+goroot=$(go env GOROOT)
+cp "$goroot/LICENSE" "$goroot/PATENTS" "$work/notices/go/"
+go env GOVERSION > "$work/notices/MODULES.txt"
+go list -mod=readonly -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Dir}}{{end}}{{end}}' ./cmd/... > "$work/deps"
+LC_ALL=C sort -u "$work/deps" > "$work/modules"
+while read -r module module_version dir; do
+    [ -n "$module" ] || continue
+    printf '%s %s\n' "$module" "$module_version" >> "$work/notices/MODULES.txt"
+    dest="$work/notices/$module"
+    mkdir -p "$dest"
+    copied=false
+    for file in "$dir"/LICENSE* "$dir"/COPYING* "$dir"/NOTICE* "$dir"/PATENTS*; do
+        if [ -f "$file" ]; then
+            cp "$file" "$dest/"
+            copied=true
+        fi
+    done
+    if [ "$copied" = false ]; then
+        echo "no license notices found for $module" >&2
+        exit 1
+    fi
+done < "$work/modules"
+tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$work" \
+    -czf "$output/notices-linux-$arch.tar.gz" notices
+(
+    cd "$output"
+    {
+        printf 'shellless %s linux/%s\n' "$version" "$arch"
+        sha256sum "shellless-linux-$arch" "shellless-agent-linux-$arch" "notices-linux-$arch.tar.gz"
+    } > manifest.txt
+    ssh-keygen -Y sign -f "$key" -n shellless-manifest manifest.txt
+)

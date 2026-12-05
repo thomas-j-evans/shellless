@@ -1,0 +1,73 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -ne 3 ]; then
+    echo "usage: scripts/check-clean-linux SIGNED_CLIENT SIGNED_AGENT ALLOWED_SIGNERS" >&2
+    exit 2
+fi
+client=$1
+agent=$2
+signers=$3
+uid=$(id -u)
+gid=$(id -g)
+if [ "$uid" -eq 0 ]; then
+    echo "run the scratch test as a non-root Docker user" >&2
+    exit 2
+fi
+work=$(mktemp -d)
+name="shellless-clean-$(printf '%s' "${work##*.}" | tr '[:upper:]' '[:lower:]')"
+image="$name:smoke"
+container=
+init=
+cleanup() {
+    if [ -n "$container" ]; then docker rm -f "$container" >/dev/null || true; fi
+    if [ -n "$init" ]; then docker rm -f "$init" >/dev/null || true; fi
+    docker image rm "$image" >/dev/null 2>&1 || true
+    rm -rf "$work"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+for artifact in "$client" "$agent"; do
+    ssh-keygen -Y verify -f "$signers" -I shellless-release -n shellless-release -s "$artifact.sig" < "$artifact"
+done
+mkdir "$work/image" "$work/enrollment"
+cp "$client" "$work/image/shellless"
+cp "$agent" "$work/image/shellless-agent"
+cat > "$work/image/Dockerfile" <<'DOCKER'
+FROM scratch
+COPY shellless shellless-agent /
+WORKDIR /enrollment
+ARG RUN_AS
+USER $RUN_AS
+DOCKER
+docker build -q --build-arg "RUN_AS=$uid:$gid" -t "$image" "$work/image"
+"$(dirname "$0")/check-fixtures" "$work/enrollment"
+awk '{print "[127.0.0.1]:2222", $1, $2}' "$work/enrollment/host.pub" > "$work/enrollment/known_hosts"
+
+init=$(docker create --network none "$image" /shellless-agent -init-state -state state.db -policy policy.json -receipt-key receipt)
+docker cp -a "$work/enrollment" "$init:/"
+docker start -a "$init"
+docker cp -a "$init:/enrollment/state.db" "$work/enrollment/state.db"
+container=$(docker create --network none "$image" /shellless-agent -state state.db -policy policy.json \
+    -receipt-key receipt -host-key host -client-key client.pub)
+docker cp -a "$work/enrollment" "$container:/"
+docker start "$container" >/dev/null
+
+docker exec "$container" /shellless propose -policy policy.json -key operator -operator alice uptime > "$work/proposal.json"
+docker cp -a "$work/proposal.json" "$container:/enrollment/"
+docker exec "$container" /shellless inspect proposal.json > "$work/inspection.json"
+digest=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["digest"])' "$work/inspection.json")
+docker exec "$container" /shellless approve -policy policy.json -key approver -approver bob \
+    -digest "$digest" proposal.json > "$work/decision.json"
+docker cp -a "$work/decision.json" "$container:/enrollment/"
+docker exec "$container" /shellless submit -identity client -known-hosts known_hosts \
+    -receipt-key receipt.pub proposal.json decision.json > "$work/result.json"
+python3 - "$work/result.json" <<'PY'
+import base64, json, sys
+with open(sys.argv[1]) as f:
+    result = json.load(f)
+assert result["receipt"]["body"]["outcome"] == "completed"
+assert len(base64.b64decode(result["stdout"]).split()) == 2
+print("Verified approved diagnostic with both binaries running unprivileged in a scratch image")
+PY

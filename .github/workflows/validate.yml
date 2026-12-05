@@ -1,0 +1,78 @@
+name: Validate
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Prepare Linux test host
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap htop socat
+      - name: Test authorization, transport, and confinement
+        run: |
+          go test -race ./...
+          CGO_ENABLED=0 go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+          scripts/check-monitor
+      - name: Test signed artifacts on the native architecture
+        env:
+          ARCH: ${{ matrix.arch }}
+          SHELLLESS_CHECK_MONITOR: '1'
+        run: |
+          set -eu
+          test "$(go env GOHOSTOS)" = linux
+          test "$(go env GOHOSTARCH)" = "$ARCH"
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          ssh-keygen -q -t ed25519 -N '' -f "$work/test-key"
+          awk '{print "shellless-release", $1, $2}' "$work/test-key.pub" > "$work/allowed"
+          scripts/release-linux "$ARCH" v0.0.0-ci "$work/test-key" "$work/release"
+          scripts/verify-linux "$ARCH" v0.0.0-ci "$work/allowed" "$work/release"
+          for role in shellless shellless-agent; do
+            go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 -mode binary "$work/release/$role-linux-$ARCH"
+          done
+          scripts/check-diagnostic "$work/release/shellless-linux-$ARCH" \
+            "$work/release/shellless-agent-linux-$ARCH" /usr/bin/socat
+          scripts/check-clean-linux "$work/release/shellless-linux-$ARCH" \
+            "$work/release/shellless-agent-linux-$ARCH" "$work/allowed"
+          scripts/check-systemd-linux "$work/release/shellless-linux-$ARCH" \
+            "$work/release/shellless-agent-linux-$ARCH"
+
+  windows-cli:
+    name: Windows CLI build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Cross-compile the CLI
+        run: GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -mod=readonly -trimpath -o "$RUNNER_TEMP/shellless.exe" ./cmd/shellless

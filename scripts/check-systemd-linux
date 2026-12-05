@@ -1,0 +1,138 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -ne 2 ]; then
+    echo "usage: scripts/check-systemd-linux VERIFIED_CLIENT VERIFIED_AGENT" >&2
+    exit 2
+fi
+if [ "$(cat /proc/1/comm)" != systemd ]; then
+    echo "service validation requires a Linux host booted with systemd" >&2
+    exit 1
+fi
+if [ "$(id -u)" -eq 0 ] || ! sudo -n true; then
+    echo "service validation requires a non-root test user with sudo access" >&2
+    exit 1
+fi
+
+client=$1
+agent=$2
+work=$(mktemp -d)
+suffix=$(printf '%s' "${work##*.}" | tr '[:upper:]' '[:lower:]')
+account="sless-$suffix"
+unit="shellless-test-$suffix"
+unitfile="/run/systemd/system/$unit.service"
+enrollment="/run/$unit"
+state="/var/lib/$unit"
+created_user=false
+created_enrollment=false
+created_state=false
+created_unit=false
+cleanup() {
+    if [ "$created_unit" = true ]; then
+        sudo -n systemctl stop "$unit.service" || true
+        sudo -n rm -f "$unitfile"
+        sudo -n systemctl daemon-reload || true
+    fi
+    if [ "$created_enrollment" = true ]; then sudo -n rm -rf "$enrollment"; fi
+    if [ "$created_state" = true ]; then sudo -n rm -rf "$state"; fi
+    if [ "$created_user" = true ]; then sudo -n userdel "$account"; fi
+    rm -rf "$work"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+test ! -e "$unitfile"
+test ! -e "$enrollment"
+test ! -e "$state"
+sudo -n useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "$account"
+created_user=true
+sudo -n mkdir "$enrollment"
+created_enrollment=true
+sudo -n chown "root:$account" "$enrollment"
+sudo -n chmod 0750 "$enrollment"
+sudo -n mkdir "$state"
+created_state=true
+sudo -n chown "$account:$account" "$state"
+sudo -n chmod 0700 "$state"
+
+"$(dirname "$0")/check-fixtures" "$work"
+for file in policy.json host-key client-key.pub receipt-key; do
+    case "$file" in
+        host-key) input=host ;;
+        receipt-key) input=receipt ;;
+        client-key.pub) input=client.pub ;;
+        *) input=$file ;;
+    esac
+    sudo -n install -m 0640 -o root -g "$account" "$work/$input" "$enrollment/$file"
+done
+sudo -n install -m 0755 -o root -g root "$agent" "$enrollment/agent"
+printf 'SHELLLESS_LISTEN=127.0.0.1:0\n' > "$work/agent.env"
+sudo -n install -m 0644 -o root -g root "$work/agent.env" "$enrollment/agent.env"
+sudo -n -u "$account" "$enrollment/agent" -init-state -state "$state/state.db" \
+    -policy "$enrollment/policy.json" -receipt-key "$enrollment/receipt-key"
+
+sed -e "s|^User=shellless$|User=$account|" -e "s|^Group=shellless$|Group=$account|" \
+    -e "s|^StateDirectory=shellless$|StateDirectory=$unit|" \
+    -e "s|/etc/shellless/|$enrollment/|g" -e "s|/var/lib/shellless/|$state/|g" \
+    -e "s|/usr/local/libexec/shellless-agent|$enrollment/agent|" \
+    "$(dirname "$0")/../deploy/linux/shellless-agent.service" > "$work/$unit.service"
+sudo -n install -m 0644 -o root -g root "$work/$unit.service" "$unitfile"
+created_unit=true
+sudo -n systemctl daemon-reload
+
+read_address() {
+    for attempt in 1 2 3 4 5; do
+        pid=$(systemctl show -p MainPID --value "$unit.service")
+        invocation=$(systemctl show -p InvocationID --value "$unit.service")
+        if [ "$pid" != 0 ] && [ -n "$invocation" ]; then
+            address=$(sudo -n journalctl --no-pager -o cat "_SYSTEMD_INVOCATION_ID=$invocation" |
+                sed -n 's/.*listening on //p' | tail -n 1)
+            if [ -n "$address" ]; then
+                test "$(ps -p "$pid" -o uid= | tr -d ' ')" = "$(id -u "$account")"
+                awk -v host="[127.0.0.1]:${address##*:}" '{print host, $1, $2}' "$work/host.pub" > "$work/known_hosts"
+                return
+            fi
+        fi
+        sleep 1
+    done
+    sudo -n journalctl -u "$unit.service" --no-pager -n 30 >&2
+    return 1
+}
+
+"$client" propose -policy "$work/policy.json" -key "$work/operator" -operator alice uptime > "$work/proposal.json"
+"$client" inspect "$work/proposal.json" > "$work/inspection.json"
+digest=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["digest"])' "$work/inspection.json")
+"$client" approve -policy "$work/policy.json" -key "$work/approver" -approver bob \
+    -digest "$digest" "$work/proposal.json" > "$work/approval.json"
+
+submit() {
+    "$client" submit -identity "$work/client" -address "$address" -known-hosts "$work/known_hosts" \
+        -receipt-key "$work/receipt.pub" "$work/proposal.json" "$work/approval.json"
+}
+
+sudo -n systemctl start "$unit.service"
+read_address
+submit > "$work/initial.json"
+sudo -n systemctl restart "$unit.service"
+read_address
+submit > "$work/restarted.json"
+cmp "$work/initial.json" "$work/restarted.json"
+
+python3 - "$work/policy.json" "$work/revoked.json" <<'PY'
+import json, pathlib, sys
+policy = json.loads(pathlib.Path(sys.argv[1]).read_text())
+policy["epoch"] += 1
+policy["operators"].pop("alice")
+pathlib.Path(sys.argv[2]).write_text(json.dumps(policy))
+PY
+sudo -n install -m 0640 -o root -g "$account" "$work/revoked.json" "$enrollment/new-policy.json"
+sudo -n mv "$enrollment/new-policy.json" "$enrollment/policy.json"
+sudo -n systemctl restart "$unit.service"
+read_address
+if "$client" receipt -identity "$work/client" -address "$address" -known-hosts "$work/known_hosts" \
+    -receipt-key "$work/receipt.pub" -key "$work/operator" "$work/proposal.json" > "$work/revoked.log" 2>&1; then
+    echo "service accepted a revoked operator" >&2
+    exit 1
+fi
+grep -q 'receipt lookup denied' "$work/revoked.log"
+echo "Verified unprivileged systemd startup, durable restart, and policy revocation"
