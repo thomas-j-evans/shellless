@@ -23,10 +23,12 @@ unit="shellless-test-$suffix"
 unitfile="/run/systemd/system/$unit.service"
 enrollment="/run/$unit"
 state="/var/lib/$unit"
+binary="/usr/local/bin/$unit"
 created_user=false
 created_enrollment=false
 created_state=false
 created_unit=false
+created_binary=false
 cleanup() {
     if [ "$created_unit" = true ]; then
         sudo -n systemctl stop "$unit.service" || true
@@ -35,6 +37,7 @@ cleanup() {
     fi
     if [ "$created_enrollment" = true ]; then sudo -n rm -rf "$enrollment"; fi
     if [ "$created_state" = true ]; then sudo -n rm -rf "$state"; fi
+    if [ "$created_binary" = true ]; then sudo -n rm -f "$binary"; fi
     if [ "$created_user" = true ]; then sudo -n userdel "$account"; fi
     rm -rf "$work"
 }
@@ -44,6 +47,7 @@ trap 'exit 1' HUP INT TERM
 test ! -e "$unitfile"
 test ! -e "$enrollment"
 test ! -e "$state"
+test ! -e "$binary"
 sudo -n useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "$account"
 created_user=true
 sudo -n mkdir "$enrollment"
@@ -65,16 +69,17 @@ for file in policy.json host-key client-key.pub receipt-key; do
     esac
     sudo -n install -m 0640 -o root -g "$account" "$work/$input" "$enrollment/$file"
 done
-sudo -n install -m 0755 -o root -g root "$agent" "$enrollment/agent"
+sudo -n install -m 0755 -o root -g root "$agent" "$binary"
+created_binary=true
 printf 'SHELLLESS_LISTEN=127.0.0.1:0\n' > "$work/agent.env"
 sudo -n install -m 0644 -o root -g root "$work/agent.env" "$enrollment/agent.env"
-sudo -n -u "$account" "$enrollment/agent" -init-state -state "$state/state.db" \
+sudo -n -u "$account" "$binary" -init-state -state "$state/state.db" \
     -policy "$enrollment/policy.json" -receipt-key "$enrollment/receipt-key"
 
 sed -e "s|^User=shellless$|User=$account|" -e "s|^Group=shellless$|Group=$account|" \
     -e "s|^StateDirectory=shellless$|StateDirectory=$unit|" \
     -e "s|/etc/shellless/|$enrollment/|g" -e "s|/var/lib/shellless/|$state/|g" \
-    -e "s|/usr/local/libexec/shellless-agent|$enrollment/agent|" \
+    -e "s|/usr/local/libexec/shellless-agent|$binary|" \
     "$(dirname "$0")/../deploy/linux/shellless-agent.service" > "$work/$unit.service"
 sudo -n install -m 0644 -o root -g root "$work/$unit.service" "$unitfile"
 created_unit=true
