@@ -31,10 +31,12 @@ scripts/verify-linux amd64 v0.1.0 allowed_signers dist-amd64
 ```
 
 The validation workflow signs its trial packages with throwaway keys, tests
-them on native Ubuntu 24.04 runners, and records the tested hashes in the
-successful jobs' summaries. A release maintainer can compare those hashes with
-a verified local candidate and copy the two executables and the notices archive
-into a fresh directory. Sign those exact bytes on a trusted machine:
+them on native Ubuntu 24.04 runners, and attaches each tested package to the
+successful run. Authenticate the run and commit, then verify the downloaded
+candidate as `v0.0.0-ci` with its test allowed signers file and compare its
+hashes with the corresponding job summary. Copy the two executables and the
+notices archive into a fresh directory and sign those exact bytes on a trusted
+machine:
 
 ```sh
 scripts/sign-linux amd64 v0.1.0 /secure/path/to/release-key unsigned-amd64

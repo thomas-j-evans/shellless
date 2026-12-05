@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+umask 022
 
 if [ "$#" -ne 4 ]; then
     echo "usage: scripts/release-linux {amd64|arm64} VERSION SIGNING_KEY NEW_OUTPUT_DIRECTORY" >&2

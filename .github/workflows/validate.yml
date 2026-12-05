@@ -72,7 +72,16 @@ jobs:
             "$work/release/shellless-agent-linux-$ARCH" "$work/allowed"
           scripts/check-systemd-linux "$work/release/shellless-linux-$ARCH" \
             "$work/release/shellless-agent-linux-$ARCH"
-          cat "$work/release/manifest.txt" >> "$GITHUB_STEP_SUMMARY"
+          tee -a "$GITHUB_STEP_SUMMARY" < "$work/release/manifest.txt"
+          cp "$work/allowed" "$work/release/test-allowed-signers"
+          tar -czf "$RUNNER_TEMP/shellless-test-candidate-linux-$ARCH.tar.gz" -C "$work/release" .
+      - name: Upload the tested candidate
+        uses: actions/upload-artifact@v7
+        with:
+          name: shellless-test-candidate-linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}/shellless-test-candidate-linux-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+          retention-days: 7
 
   windows-cli:
     name: Windows CLI build
