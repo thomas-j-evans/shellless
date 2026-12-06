@@ -112,10 +112,14 @@ review of Shellless's `Noise_XXpsk3_25519_ChaChaPoly_SHA256` configuration,
 invitation lifecycle, prologue binding, framing, or recovery behavior. An
 independent review of the current Shellless handshake and its use of the pinned
 library remains a release gate. Maintenance and supply-chain review also
-remain open. This document does not supersede v1 SSH enrollment or silently
-migrate existing request and policy state. The enrollment and audit tables are
-additive state migrations. Shellless is pre-v1 and formats may change before
-the first stable v1 release.
+remain open. This document describes the current enrollment flow, not a
+compatibility promise to retain an older SSH enrollment path. Shellless is
+pre-v1 and enrollment, wire, and storage formats may change before the first
+stable v1 release. Coordinate client and agent changes; migrate or deliberately
+retire existing request, policy, enrollment, and audit state without silently
+weakening replay protection or trust bindings. The current enrollment and
+audit tables were added through state migrations, but future pre-v1 changes
+may replace those formats.
 
 The [independent review brief](enrollment-security-review.md) identifies the
 integration scope, current test coverage, and questions for the reviewer. It is

@@ -1,8 +1,10 @@
 # Trust boundaries and compatibility decisions
 
 This document records the current Shellless trust model and the constraints for
-the Luna roadmap work. The current v1 protocol remains the compatibility
-baseline until an explicit versioned migration is designed.
+the Luna roadmap work. Shellless is pre-v1. Protocol labels such as `v1` and
+`v2` describe current wire variants; they do not promise product compatibility
+before the first stable release. Client, agent, wire, policy, CLI, and workflow
+interfaces may change together when needed.
 
 ## Authorities and keys
 
@@ -62,19 +64,22 @@ an administrator restores both an older policy and stale state.
 
 ## Protocol compatibility
 
-The current client and agent use versioned SSH subsystem names. The v1
-subsystems preserve the original request and response shapes; audited v2
-subsystems carry signed chain links separately. Unknown subsystems and native
-shell, exec, forwarding, and X11 requests are rejected. Operation artifacts
-are signed JSON structures. The product itself is pre-v1: wire formats,
-policies, and state may change before its first stable v1 release. Incompatible
-changes still require an explicit protocol version or documented migration,
-and no migration may weaken replay protection. After product v1, compatibility
-will follow the support policy set for that release.
+The current client and agent use versioned SSH subsystem names. The current
+v1-shaped subsystems carry the original request and response shapes; audited
+v2-shaped subsystems carry signed chain links separately. These are current
+implementation variants, not a product compatibility promise. Either may be
+replaced or removed before the first stable product release. Unknown
+subsystems and native shell, exec, forwarding, and X11 requests are rejected.
+Operation artifacts are signed JSON structures and may also change before
+product v1.
 
-No migration may weaken replay protection. If an old state cannot be migrated
+Breaking changes need coordinated client and agent updates. Preserve, migrate,
+or explicitly retire security-sensitive persisted state; never silently reset
+replay protection, trust bindings, or enrollment. If state cannot be migrated
 with its request reservations and policy binding intact, the agent must refuse
-to start under the old endpoint identity and require fresh enrollment.
+to start under the old endpoint identity and require deliberate recovery or
+fresh enrollment. After product v1, compatibility will follow the support
+policy set for that release.
 
 ## Fail-closed conditions
 

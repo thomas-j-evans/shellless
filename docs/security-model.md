@@ -47,15 +47,18 @@ decisions with independently enrolled Ed25519 keys.
 
 ## Receipt auditing
 
-The signed v1 receipt format stays unchanged. An audited v2 SSH response also
-contains a receipt-key-signed link to the receipt digest, endpoint, sequence,
-and prior link digest. Both are committed with the request result in the same
-SQLite transaction. The agent exports the links and receipts as an audit
-bundle. Operators retain a signed link checkpoint outside the endpoint and
-use `shellless audit-verify` to detect gaps against that checkpoint. This
+The current receipt representation and audited SSH response are transitional
+pre-v1 formats. The audited response contains a receipt-key-signed link to the
+receipt digest, endpoint, sequence, and prior link digest. Both are committed
+with the request result in the same SQLite transaction. These formats may be
+changed together before product v1. The agent exports links and receipts as an
+audit bundle. Operators retain a signed link checkpoint outside the endpoint
+and use `shellless audit-verify` to detect gaps against that checkpoint. This
 detects rollback or truncation at or before the retained checkpoint; it cannot
 detect events omitted after the latest independently retained checkpoint.
-Legacy receipts created before audit links are not retroactively chained.
+Existing records must remain verifiable or be explicitly retired through a
+documented, deliberate state migration; changing the wire format must not
+silently reset the sequence or replay protections.
 
 ## Execution profiles
 

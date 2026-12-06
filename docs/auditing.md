@@ -1,11 +1,14 @@
 # Receipt audit and checkpoints
 
 Each newly finalized result is stored with a signed audit link. The link binds
-the unchanged v1 receipt digest to an endpoint, a sequence number, and the
-previous signed link digest. Receipt, link, replay result, and ledger row are
-committed in one SQLite transaction. New clients use the `*-v2` SSH
-subsystems for submission, receipt lookup, and monitor sessions; the v1
-subsystems retain their previous message shape for older clients.
+the current receipt digest to an endpoint, a sequence number, and the previous
+signed link digest. Receipt, link, replay result, and ledger row are committed
+in one SQLite transaction. Current clients use the `*-v2` SSH subsystems for
+submission, receipt lookup, and monitor sessions. The `v1` and `v2` labels are
+pre-v1 implementation versions, not a promise to retain either shape; client,
+agent, and receipt changes may be coordinated before the first stable product
+release. Preserve or deliberately migrate persisted replay and audit state
+when formats change.
 
 ## Retain a checkpoint independently
 
