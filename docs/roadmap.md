@@ -73,10 +73,12 @@ the [implementation plan](luna-implementation-plan.md).
 ## 4. Minimal, reversible agent lifecycle
 
 The deployment guide documents the reversible service lifecycle. The Ubuntu
-systemd validation script covers enable, restart and replay recovery, atomic
+systemd validation script covers first-run enrollment, authenticated access
+after disabling the invitation listener, restart and replay recovery, atomic
 binary replacement, revocation, disable, service removal, and listener/state
-cleanup. A real reboot and lifecycle run on the Bazzite workstation remain
-open.
+cleanup. This passes on native AMD64 and ARM64 runners in [validation run
+47608441728](https://github.com/thomas-j-evans/shellless/actions/runs/47608441728).
+A real reboot and lifecycle run on the Bazzite workstation remain open.
 
 - Provide a minimal setup that can keep the agent available across reboots,
   with clear user and filesystem permissions.
