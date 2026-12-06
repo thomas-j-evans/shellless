@@ -59,8 +59,9 @@ consumption, duplicate and expired invitations, and pairing followed by SSH
 authentication. CI runs these tests with the race detector on native Linux
 AMD64 and ARM64. Fuzz targets cover invitation token canonicality, bounded
 frame parsing, and canonical JSON payload decoding. The standard CI test run
-executes their seed corpus; a sustained fuzz campaign has not yet been
-completed.
+executes their seed corpus, including the parser regression, in [validation
+run 47609745281](https://github.com/thomas-j-evans/shellless/actions/runs/47609745281);
+a sustained fuzz campaign has not yet been completed.
 
 The Cure53 2021 review and the `flynn/noise` advisory document issues in older
 library versions. The pinned v1.1.0 source contains fixes for those reported
