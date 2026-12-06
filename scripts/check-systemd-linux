@@ -64,13 +64,27 @@ sudo -n chmod 0700 "$state"
 
 "$(dirname "$0")/check-fixtures" "$work"
 "$client" policy-sign -policy "$work/policy.json" -key "$work/policy-authority" > "$work/policy.signed.json"
-for file in policy.signed.json policy-authority.pub host-key client-key.pub receipt-key; do
+ports=$(python3 - <<'PY'
+import socket
+ports = []
+for _ in range(2):
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    ports.append(sock)
+print(*(sock.getsockname()[1] for sock in ports))
+for sock in ports:
+    sock.close()
+PY
+)
+set -- $ports
+listen_port=$1
+enrollment_port=$2
+for file in policy.signed.json policy-authority.pub host-key receipt-key; do
     output=$file
     case "$file" in
         policy.signed.json) input=policy.signed.json; output=policy.json ;;
         host-key) input=host ;;
         receipt-key) input=receipt ;;
-        client-key.pub) input=client.pub ;;
         policy-authority.pub) input=policy-authority.pub ; output=policy-authority.pub ;;
         *) input=$file; output=$file ;;
     esac
@@ -78,7 +92,8 @@ for file in policy.signed.json policy-authority.pub host-key client-key.pub rece
 done
 sudo -n install -m 0755 -o root -g root "$agent" "$binary"
 created_binary=true
-printf 'SHELLLESS_LISTEN=127.0.0.1:0\n' > "$work/agent.env"
+printf 'SHELLLESS_LISTEN=127.0.0.1:%s\nSHELLLESS_ENROLLMENT_LISTEN=127.0.0.1:%s\nSHELLLESS_ENROLLMENT=true\n' \
+    "$listen_port" "$enrollment_port" > "$work/agent.env"
 sudo -n install -m 0644 -o root -g root "$work/agent.env" "$enrollment/agent.env"
 sudo -n -u "$account" "$binary" -init-state -state "$state/state.db" \
     -policy "$enrollment/policy.json" -policy-authority-key "$enrollment/policy-authority.pub" \
@@ -102,7 +117,6 @@ read_address() {
                 sed -n 's/.*listening on //p' | sed 's/ via TCP$//' | tail -n 1)
             if [ -n "$address" ]; then
                 test "$(ps -p "$pid" -o uid= | tr -d ' ')" = "$(id -u "$account")"
-                awk -v host="[127.0.0.1]:${address##*:}" '{print host, $1, $2}' "$work/host.pub" > "$work/known_hosts"
                 return
             fi
         fi
@@ -121,11 +135,35 @@ digest=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["digest
     -digest "$digest" "$work/proposal.json" > "$work/approval.json"
 
 submit() {
-    "$client" submit -identity "$work/client" -address "$address" -known-hosts "$work/known_hosts" \
-        -receipt-key "$work/receipt.pub" "$work/proposal.json" "$work/approval.json"
+    "$client" submit -identity "$work/client-enrolled/client-key" -address "$address" \
+        -known-hosts "$work/client-enrolled/known_hosts" \
+        -receipt-key "$work/client-enrolled/receipt-key.pub" \
+        "$work/proposal.json" "$work/approval.json"
 }
 
 sudo -n systemctl enable --now "$unit.service"
+read_address
+sudo -n cat "$state/enrollment-info" > "$work/enrollment-info.json"
+invitation=$(python3 - "$work/enrollment-info.json" <<'PY'
+import json, pathlib, sys
+print(json.loads(pathlib.Path(sys.argv[1]).read_text())["invitation"])
+PY
+)
+"$client" enroll -invitation "$invitation" \
+    -enrollment-address "127.0.0.1:$enrollment_port" -address "$address" \
+    -output-dir "$work/client-enrolled"
+"$client" -identity "$work/client-enrolled/client-key" \
+    -known-hosts "$work/client-enrolled/known_hosts" \
+    -address "$address" > "$work/enrollment-probe.log"
+grep -q 'Shellless agent authenticated' "$work/enrollment-probe.log"
+ssh-keygen -y -f "$work/client-enrolled/client-key" > "$work/enrolled-client.pub"
+client_fingerprint=$(ssh-keygen -lf "$work/enrolled-client.pub" | awk '{print $2}')
+sudo -n -u "$account" "$binary" -state "$state/state.db" \
+    -list-enrolled-clients > "$work/enrolled-clients.txt"
+grep -Fq "$client_fingerprint" "$work/enrolled-clients.txt"
+sed 's/^SHELLLESS_ENROLLMENT=true$/SHELLLESS_ENROLLMENT=false/' "$work/agent.env" > "$work/agent-disabled.env"
+sudo -n install -m 0644 -o root -g root "$work/agent-disabled.env" "$enrollment/agent.env"
+sudo -n systemctl restart "$unit.service"
 read_address
 submit > "$work/initial.json"
 sudo -n systemctl restart "$unit.service"
