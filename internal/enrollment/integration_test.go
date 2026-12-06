@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"net"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/thomas-j-evans/shellless/internal/agent"
 	"github.com/thomas-j-evans/shellless/internal/transport"
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
 )
 
 func TestPairingEnablesAuthenticatedSSH(t *testing.T) {
@@ -74,6 +76,19 @@ func TestPairingEnablesAuthenticatedSSH(t *testing.T) {
 	if found, err := state.HasEnrolledClient(clientSigner.PublicKey().Marshal()); err != nil || !found {
 		t.Fatalf("paired client key not in enrollment store: found=%v err=%v", found, err)
 	}
+	logicalAddress := "endpoint-1:2222"
+	knownHostsPath := filepath.Join(t.TempDir(), "known_hosts")
+	if err := os.WriteFile(knownHostsPath, []byte(knownhosts.Line([]string{logicalAddress}, identity.HostKey)+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	knownHostCallback := func() ssh.HostKeyCallback {
+		t.Helper()
+		callback, err := knownhosts.New(knownHostsPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return callback
+	}
 
 	sshListener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -98,9 +113,9 @@ func TestPairingEnablesAuthenticatedSSH(t *testing.T) {
 	}
 	config := &ssh.ClientConfig{
 		User: "shellless", Auth: []ssh.AuthMethod{ssh.PublicKeys(clientSigner)},
-		HostKeyCallback: ssh.FixedHostKey(identity.HostKey), Timeout: time.Second,
+		HostKeyCallback: knownHostCallback(), Timeout: time.Second,
 	}
-	if err := transport.Probe(sshConn, config, sshListener.Addr().String()); err != nil {
+	if err := transport.Probe(sshConn, config, logicalAddress); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -113,6 +128,14 @@ func TestPairingEnablesAuthenticatedSSH(t *testing.T) {
 	}
 
 	rotatedHostSigner := newEnrollmentSigner(t)
+	knownHosts, err := os.ReadFile(knownHostsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	knownHosts = append(knownHosts, []byte(knownhosts.Line([]string{logicalAddress}, rotatedHostSigner.PublicKey())+"\n")...)
+	if err := os.WriteFile(knownHostsPath, knownHosts, 0600); err != nil {
+		t.Fatal(err)
+	}
 	rotatedListener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -136,13 +159,23 @@ func TestPairingEnablesAuthenticatedSSH(t *testing.T) {
 	}
 	rotatedConfig := &ssh.ClientConfig{
 		User: "shellless", Auth: []ssh.AuthMethod{ssh.PublicKeys(clientSigner)},
-		HostKeyCallback: ssh.FixedHostKey(rotatedHostSigner.PublicKey()), Timeout: time.Second,
+		HostKeyCallback: knownHostCallback(), Timeout: time.Second,
 	}
-	if err := transport.Probe(rotatedConn, rotatedConfig, rotatedListener.Addr().String()); err != nil {
-		t.Fatalf("enrolled client did not survive host-key rotation: %v", err)
+	if err := transport.Probe(rotatedConn, rotatedConfig, logicalAddress); err != nil {
+		t.Fatalf("staged known_hosts overlap rejected the rotated host key: %v", err)
 	}
 	if err := <-rotatedDone; err != nil {
 		t.Fatal(err)
+	}
+	if err := os.WriteFile(knownHostsPath, []byte(knownhosts.Line([]string{logicalAddress}, rotatedHostSigner.PublicKey())+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	retiredCallback := knownHostCallback()
+	if err := retiredCallback(logicalAddress, &net.TCPAddr{}, hostSigner.PublicKey()); err == nil {
+		t.Fatal("retired host key remained trusted after overlap cleanup")
+	}
+	if err := retiredCallback(logicalAddress, &net.TCPAddr{}, rotatedHostSigner.PublicKey()); err != nil {
+		t.Fatalf("rotated host key was not trusted after cleanup: %v", err)
 	}
 }
 
