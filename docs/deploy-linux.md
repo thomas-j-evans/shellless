@@ -126,8 +126,10 @@ To rotate the policy authority, stop the service, prepare a new authority key
 offline, increment the policy epoch, and re-sign the policy with the new key.
 Replace `policy-authority.pub` and `policy.json`, distribute the new public key
 and signed policy to operator clients over an authenticated channel, then
-restart the service. A mismatched key and policy fail closed. Keep the replay
-database and receipt identity intact.
+restart the service. The agent stores the authority fingerprint with its
+policy binding and rejects an authority change at the same epoch. A mismatched
+key and policy fail closed. Keep the replay database and receipt identity
+intact.
 
 Host or receipt key rotation is a separate manual trust update. Preserve the
 state database, distribute the replacement public identity to every client,

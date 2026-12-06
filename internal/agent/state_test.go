@@ -24,7 +24,7 @@ func TestReservationSurvivesRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	const epoch, policy = "00000000000000000001", "first"
-	if err := state.bindPolicy("realm", "endpoint", epoch, policy); err != nil {
+	if err := state.bindPolicy("realm", "endpoint", epoch, policy, "authority-a"); err != nil {
 		t.Fatal(err)
 	}
 	var wins atomic.Int32
@@ -88,10 +88,10 @@ func TestReservationSurvivesRestart(t *testing.T) {
 	if first, _, err := state.reserve("request", [32]byte{2}, epoch, policy); err == nil || first {
 		t.Fatal("reused ID accepted for a different proposal")
 	}
-	if err := state.bindPolicy("realm", "endpoint", "00000000000000000002", "second"); err != nil {
+	if err := state.bindPolicy("realm", "endpoint", "00000000000000000002", "second", "authority-b"); err != nil {
 		t.Fatal(err)
 	}
-	if err := state.bindPolicy("realm", "endpoint", epoch, policy); err == nil {
+	if err := state.bindPolicy("realm", "endpoint", epoch, policy, "authority-a"); err == nil {
 		t.Fatal("obsolete policy was accepted")
 	}
 	if first, _, err := state.reserve("new", digest, epoch, policy); err == nil || first {
@@ -103,6 +103,27 @@ func TestReservationSurvivesRestart(t *testing.T) {
 	}
 	if err := bundle.Entries[0].Receipt.Verify(pub); err != nil {
 		t.Fatalf("stored audit receipt signature invalid after restart: %v", err)
+	}
+}
+
+func TestPolicyAuthorityRotationRequiresHigherEpoch(t *testing.T) {
+	state, err := OpenState(filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer state.Close()
+	const epoch = "00000000000000000004"
+	if err := state.bindPolicy("realm", "endpoint", epoch, "policy-digest", "authority-a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := state.bindPolicy("realm", "endpoint", epoch, "policy-digest", "authority-b"); err == nil {
+		t.Fatal("authority rotation was accepted without incrementing the policy epoch")
+	}
+	if err := state.bindPolicy("realm", "endpoint", "00000000000000000005", "next-policy", "authority-b"); err != nil {
+		t.Fatalf("authority rotation with a higher epoch failed: %v", err)
+	}
+	if err := state.bindPolicy("realm", "endpoint", "00000000000000000004", "policy-digest", "authority-a"); err == nil {
+		t.Fatal("old authority and policy were accepted after rotation")
 	}
 }
 
@@ -193,5 +214,15 @@ func TestOpenStateAddsEnrollmentTablesToExistingV1State(t *testing.T) {
 	}
 	if realm != "realm" || target != "endpoint" || epoch != "00000000000000000001" || digest != "old-digest" {
 		t.Fatalf("migration changed v1 policy state: %q %q %q %q", realm, target, epoch, digest)
+	}
+	if err := state.bindPolicy(realm, target, epoch, digest, "verified-authority"); err != nil {
+		t.Fatalf("legacy policy could not bind its verified authority: %v", err)
+	}
+	var authorityID string
+	if err := state.db.QueryRow("SELECT authority_id FROM policy").Scan(&authorityID); err != nil || authorityID != "verified-authority" {
+		t.Fatalf("authority binding was not persisted: %q, %v", authorityID, err)
+	}
+	if err := state.bindPolicy(realm, target, epoch, digest, "unapproved-authority"); err == nil {
+		t.Fatal("legacy state accepted a different authority at the same policy epoch")
 	}
 }

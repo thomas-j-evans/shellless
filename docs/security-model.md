@@ -24,9 +24,11 @@ decisions with independently enrolled Ed25519 keys.
   rejection.
 - The agent and operator tools verify the signed policy body against an
   independently provisioned Ed25519 authority public key. The authority
-  private key remains offline. Policy expiry and the persisted monotonic epoch
-  reject expired policy and rollback against current state; they cannot detect
-  an administrator restoring both a stale policy and stale database.
+  private key remains offline. The agent persists the authority fingerprint
+  with the policy epoch and digest, so changing authority requires a higher
+  policy epoch. Policy expiry and persisted state reject stale policy against
+  current state; they cannot detect an administrator restoring both a stale
+  policy and stale database.
 - Endpoint administrators control local policy installation, key enrollment
   and rotation, and the integrity of the agent's files. The endpoint OS, the
   enrolled operator and approver private keys, and the release verification

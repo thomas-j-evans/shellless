@@ -59,17 +59,19 @@ func main() {
 	}
 	var submit, monitor, lookup, auditedSubmit, auditedLookup, auditedMonitor func(io.ReadWriter) error
 	var policy authorization.Policy
+	var policyAuthority ed25519.PublicKey
 	var state *agent.State
 	var receiptPrivate ed25519.PrivateKey
 	if *policyPath != "" {
 		if *policyAuthorityPath == "" {
 			log.Fatal("-policy requires -policy-authority-key")
 		}
-		loadedPolicy, err := localfiles.LoadSignedPolicy(*policyPath, *policyAuthorityPath)
+		loadedPolicy, loadedAuthority, err := localfiles.LoadSignedPolicyWithAuthority(*policyPath, *policyAuthorityPath)
 		if err != nil {
 			log.Fatal(err)
 		}
 		policy = loadedPolicy
+		policyAuthority = loadedAuthority
 	}
 	if *endpointID == "" {
 		*endpointID = policy.Target
@@ -160,7 +162,7 @@ func main() {
 			log.Fatal(err)
 		}
 		receiptPrivate = receiptKey
-		handler, err := agent.NewHandler(state, policy, receiptKey)
+		handler, err := agent.NewHandler(state, policy, policyAuthority, receiptKey)
 		if err != nil {
 			log.Fatal(err)
 		}

@@ -29,8 +29,9 @@ pairs over a dedicated Noise PSK exchange, stores single-use invitations and
 client keys in SQLite, and creates a client trust bundle. TCP pairing followed
 by SSH authentication passes an end-to-end test. Client listing and transport
 key revocation are available from the agent CLI. Offline signed policy and
-documented lost-response recovery are implemented. Host/receipt and policy
-authority key rotation and security review remain open; see the
+documented lost-response recovery are implemented. Policy-authority rotation
+is bound to persisted key identity and requires a policy epoch increase.
+Host/receipt key rotation and security review remain open; see the
 [implementation plan](luna-implementation-plan.md).
 
 - Add an enrollment flow that creates agent and client identities and binds
@@ -110,11 +111,13 @@ following additional gaps:
 - **Limited identity and policy lifecycle.** SSH transport identities can be
   enrolled with a single-use invitation and client keys can be revoked.
   Policies are signed offline and checked against a separately provisioned
-  Ed25519 authority key; epoch and expiry reject some stale-policy cases.
-  Host/receipt/policy-authority rotation, automated signing-key provisioning,
+  Ed25519 authority key; epoch, expiry, and persisted authority identity reject
+  some stale-policy and same-epoch key replacement cases. Host/receipt key
+  rotation, automated signing-key provisioning,
   certificate chains, remote policy updates, signed revocation metadata, and
   freshness against restoration of both stale policy and stale state remain
-  open.
+  open. Policy-authority rotation is supported by replacing the offline
+  authority and policy together at a higher epoch.
 - **Local receipt chain; external sink deferred.** New receipts have a durable,
   signed sequence link. Operators can export and verify the chain against a
   separately retained checkpoint. There is no automatic independent audit

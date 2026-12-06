@@ -52,7 +52,7 @@ func prepare(db *sql.DB, initialize bool) error {
 		_, err := db.Exec(`CREATE TABLE requests (
 			id TEXT PRIMARY KEY, digest BLOB NOT NULL, result BLOB
 		); CREATE TABLE policy (epoch TEXT NOT NULL, digest TEXT NOT NULL,
-			realm TEXT NOT NULL, target TEXT NOT NULL);
+			realm TEXT NOT NULL, target TEXT NOT NULL, authority_id TEXT NOT NULL);
 			CREATE TABLE enrollment_invitations (
 				id TEXT PRIMARY KEY, endpoint_id TEXT NOT NULL,
 				expires_at INTEGER NOT NULL, consumed INTEGER NOT NULL DEFAULT 0
@@ -74,10 +74,39 @@ func prepare(db *sql.DB, initialize bool) error {
 	if err := db.QueryRow("SELECT count(*) FROM policy WHERE 0").Scan(&count); err != nil {
 		return err
 	}
+	rows, err := db.Query("PRAGMA table_info(policy)")
+	if err != nil {
+		return err
+	}
+	hasAuthorityID := false
+	for rows.Next() {
+		var index, notNull, primaryKey int
+		var name, dataType string
+		var defaultValue any
+		if err := rows.Scan(&index, &name, &dataType, &notNull, &defaultValue, &primaryKey); err != nil {
+			rows.Close()
+			return err
+		}
+		if name == "authority_id" {
+			hasAuthorityID = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if !hasAuthorityID {
+		if _, err := db.Exec("ALTER TABLE policy ADD COLUMN authority_id TEXT NOT NULL DEFAULT ''"); err != nil {
+			return err
+		}
+	}
 	// Additive migration for v1 state databases: request replay and policy
-	// binding tables are unchanged, and enrollment data remains in this same
+	// binding data, including the authority fingerprint, remain in this same
 	// SQLite transaction domain.
-	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS enrollment_invitations (
+	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS enrollment_invitations (
 		id TEXT PRIMARY KEY, endpoint_id TEXT NOT NULL,
 		expires_at INTEGER NOT NULL, consumed INTEGER NOT NULL DEFAULT 0
 	); CREATE TABLE IF NOT EXISTS enrolled_clients (
@@ -92,25 +121,32 @@ func prepare(db *sql.DB, initialize bool) error {
 
 func (s *State) Close() error { return s.db.Close() }
 
-func (s *State) bindPolicy(realm, target, epoch, digest string) error {
+func (s *State) bindPolicy(realm, target, epoch, digest, authorityID string) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	var oldRealm, oldTarget, oldEpoch, oldDigest string
-	switch err := tx.QueryRow("SELECT realm, target, epoch, digest FROM policy").
-		Scan(&oldRealm, &oldTarget, &oldEpoch, &oldDigest); {
+	var oldRealm, oldTarget, oldEpoch, oldDigest, oldAuthorityID string
+	switch err := tx.QueryRow("SELECT realm, target, epoch, digest, authority_id FROM policy").
+		Scan(&oldRealm, &oldTarget, &oldEpoch, &oldDigest, &oldAuthorityID); {
 	case errors.Is(err, sql.ErrNoRows):
-		if _, err := tx.Exec("INSERT INTO policy VALUES (?, ?, ?, ?)", epoch, digest, realm, target); err != nil {
+		if _, err := tx.Exec(`INSERT INTO policy (epoch, digest, realm, target, authority_id)
+			VALUES (?, ?, ?, ?, ?)`, epoch, digest, realm, target, authorityID); err != nil {
 			return err
 		}
 	case err != nil:
 		return err
-	case oldRealm != realm || oldTarget != target || epoch < oldEpoch || (epoch == oldEpoch && digest != oldDigest):
+	case oldRealm != realm || oldTarget != target || epoch < oldEpoch ||
+		(epoch == oldEpoch && (digest != oldDigest || (oldAuthorityID != "" && authorityID != oldAuthorityID))):
 		return errors.New("policy rollback or state belongs to a different endpoint")
 	case epoch > oldEpoch:
-		if _, err := tx.Exec("UPDATE policy SET epoch=?, digest=?", epoch, digest); err != nil {
+		if _, err := tx.Exec("UPDATE policy SET epoch=?, digest=?, authority_id=?", epoch, digest, authorityID); err != nil {
+			return err
+		}
+	case oldAuthorityID == "":
+		// Bind legacy state to the verified authority on first signed-policy load.
+		if _, err := tx.Exec("UPDATE policy SET authority_id=?", authorityID); err != nil {
 			return err
 		}
 	}

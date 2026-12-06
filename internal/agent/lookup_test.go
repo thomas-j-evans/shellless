@@ -21,6 +21,10 @@ func TestLookupExpiredProposalRequiresFreshOperatorProof(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	policyAuthority, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
 	policy := authorization.Policy{
 		Realm: "lab", Target: "host", Epoch: 1, ExpiresAt: now.Add(time.Hour).Unix(),
 		Operators: map[string]ed25519.PublicKey{"operator": operator},
@@ -30,7 +34,7 @@ func TestLookupExpiredProposalRequiresFreshOperatorProof(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer state.Close()
-	handler, err := NewHandler(state, policy, unrelated)
+	handler, err := NewHandler(state, policy, policyAuthority, unrelated)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +117,7 @@ func TestLookupExpiredProposalRequiresFreshOperatorProof(t *testing.T) {
 	}
 	policy.Epoch++
 	policy.Operators = nil
-	updated, err := NewHandler(state, policy, unrelated)
+	updated, err := NewHandler(state, policy, policyAuthority, unrelated)
 	if err != nil {
 		t.Fatal(err)
 	}

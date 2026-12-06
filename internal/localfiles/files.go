@@ -57,15 +57,24 @@ func SigningPublicKey(path string) (ed25519.PublicKey, error) {
 }
 
 func LoadSignedPolicy(path, authorityPath string) (authorization.Policy, error) {
+	policy, _, err := LoadSignedPolicyWithAuthority(path, authorityPath)
+	return policy, err
+}
+
+func LoadSignedPolicyWithAuthority(path, authorityPath string) (authorization.Policy, ed25519.PublicKey, error) {
 	var document authorization.SignedPolicy
 	if err := LoadJSON(path, &document); err != nil {
-		return authorization.Policy{}, err
+		return authorization.Policy{}, nil, err
 	}
 	authority, err := SigningPublicKey(authorityPath)
 	if err != nil {
-		return authorization.Policy{}, err
+		return authorization.Policy{}, nil, err
 	}
-	return document.Verify(authority)
+	policy, err := document.Verify(authority)
+	if err != nil {
+		return authorization.Policy{}, nil, err
+	}
+	return policy, authority, nil
 }
 
 func SigningKey(path string) (ed25519.PrivateKey, error) {

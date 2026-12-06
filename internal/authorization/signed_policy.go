@@ -2,10 +2,21 @@ package authorization
 
 import (
 	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 )
 
 const SignedPolicyVersion = 1
+
+// AuthorityID is the stable fingerprint persisted with endpoint policy state.
+func AuthorityID(public ed25519.PublicKey) (string, error) {
+	if len(public) != ed25519.PublicKeySize {
+		return "", errors.New("invalid policy authority key")
+	}
+	digest := sha256.Sum256(public)
+	return hex.EncodeToString(digest[:]), nil
+}
 
 // SignedPolicy keeps its authority signature outside Policy.Digest so the
 // policy revision remains stable when the same body is re-signed.

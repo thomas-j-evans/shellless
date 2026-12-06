@@ -28,7 +28,7 @@ type Handler struct {
 	auditMu    sync.Mutex
 }
 
-func NewHandler(state *State, policy authorization.Policy, receiptKey ed25519.PrivateKey) (*Handler, error) {
+func NewHandler(state *State, policy authorization.Policy, authorityKey ed25519.PublicKey, receiptKey ed25519.PrivateKey) (*Handler, error) {
 	if runtime.GOOS != "linux" {
 		return nil, errors.New("agent execution is supported on Linux")
 	}
@@ -40,8 +40,12 @@ func NewHandler(state *State, policy authorization.Policy, receiptKey ed25519.Pr
 	if err != nil {
 		return nil, err
 	}
+	authorityID, err := authorization.AuthorityID(authorityKey)
+	if err != nil {
+		return nil, err
+	}
 	epoch := fmt.Sprintf("%020d", policy.Epoch)
-	if err := state.bindPolicy(policy.Realm, policy.Target, epoch, digest); err != nil {
+	if err := state.bindPolicy(policy.Realm, policy.Target, epoch, digest, authorityID); err != nil {
 		return nil, err
 	}
 	return &Handler{state: state, policy: policy, receiptKey: receiptKey, epoch: epoch, digest: digest}, nil

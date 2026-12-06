@@ -45,7 +45,8 @@ network behavior.
 
 ## State, freshness, and rollback
 
-Agent SQLite state binds the endpoint realm, target, policy epoch, and digest.
+Agent SQLite state binds the endpoint realm, target, policy epoch, digest, and
+policy-authority fingerprint.
 It reserves proposal IDs before execution. A stored result may be replayed to
 the same valid request. A reservation without a result is indeterminate and
 must not be re-executed. Restoring stale state can permit replay, so backup and
@@ -53,11 +54,11 @@ recovery must preserve the current database or require fresh endpoint identity
 and keys.
 
 Policy expiry and proposal expiry are checked against the endpoint clock.
-Epoch and digest checks reject rollback against the database currently in use.
-The current design does not authenticate policy updates, provide signed
-revocation metadata, or prove freshness if an administrator restores both an
-older policy and stale state. Signed policy work must address these limits
-without silently reinterpreting v1 policy files.
+Epoch, digest, and authority-fingerprint checks reject rollback or authority
+replacement without an epoch increase against the database currently in use.
+Legacy state binds its current verified authority on first signed-policy load.
+The design does not provide signed revocation metadata or prove freshness if
+an administrator restores both an older policy and stale state.
 
 ## Protocol compatibility
 

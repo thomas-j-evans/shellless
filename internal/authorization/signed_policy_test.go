@@ -42,3 +42,40 @@ func TestSignedPolicyAuthorityAndTampering(t *testing.T) {
 		t.Fatal("modified policy signature was accepted")
 	}
 }
+
+func TestSignedPolicyCanRotateAuthorityWithoutChangingPolicyDigest(t *testing.T) {
+	oldPublic, oldPrivate, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newPublic, newPrivate, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := Policy{Realm: "lab", Target: "host", Epoch: 5, ExpiresAt: 1000}
+	oldDocument, err := SignPolicy(policy, oldPrivate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newDocument, err := SignPolicy(policy, newPrivate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldID, err := AuthorityID(oldPublic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newID, err := AuthorityID(newPublic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if oldID == newID {
+		t.Fatal("rotated authorities have the same persisted identity")
+	}
+	if _, err := oldDocument.Verify(newPublic); err == nil {
+		t.Fatal("old policy signature verified under the replacement authority")
+	}
+	if verified, err := newDocument.Verify(newPublic); err != nil || verified.Epoch != policy.Epoch {
+		t.Fatalf("replacement authority did not verify the re-signed policy: %+v, %v", verified, err)
+	}
+}

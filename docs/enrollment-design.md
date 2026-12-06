@@ -76,9 +76,11 @@ channel. Keep the endpoint state database and replay reservations intact.
 The pairing flow does not distribute policy. An offline Ed25519 authority
 signs policy documents; the endpoint and operator tools verify them against a
 separately provisioned authority public key. Policy expiry and the persisted
-epoch provide local freshness and rollback checks. Policy changes and authority
-rotation remain administrative file updates; remote policy updates are not
-part of enrollment. Transport enrollment alone does not authorize an operation.
+epoch provide local freshness and rollback checks. Endpoint state also binds the
+policy-authority fingerprint; replacing that key requires increasing the
+policy epoch. Policy changes and authority rotation remain administrative file
+updates; remote policy updates are not part of enrollment. Transport
+enrollment alone does not authorize an operation.
 
 The implementation currently pins
 [`github.com/flynn/noise` v1.1.0](https://pkg.go.dev/github.com/flynn/noise)
