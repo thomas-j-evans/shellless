@@ -204,3 +204,27 @@ following additional gaps:
   forward an encrypted stream. A future store-and-forward broker needs a
   separately specified encrypted envelope, metadata limits, retention policy,
   and independent audit path; it must not gain authority by holding messages.
+
+## Deferred scope and reopen conditions
+
+These items are not complete. The first six are release-validation gates;
+the remaining items require an explicit product decision before they become
+implementation work. Pre-v1 changes may replace interfaces and stored formats
+as needed, with deliberate migration or retirement of security-sensitive
+state.
+
+| Gap | Dependency | Reopen when |
+| --- | --- | --- |
+| Tailcat on separate machines, private overlay, and relay fallback | Two clean machines and networks that exercise direct and relayed paths | Both machines run only the Shellless binaries; endpoint authentication succeeds on direct TCP, private overlay, and relay fallback, with exposure and address behavior recorded. |
+| Bazzite update diagnostic and target confinement | Exact update error, workstation access, and a reviewed read-only evidence candidate | The error is captured; the smallest diagnostic is policy-bound; target-side execution proves it cannot write, access the network, elevate, or spawn subprocesses. |
+| Bazzite service install, reboot, upgrade, recovery, and removal | Test-workstation owner and a maintenance window | The owner authorizes the run and observed service, listener, identity, policy, replay state, and cleanup results are recorded at each stage. |
+| Host-key rotation and lost-key recovery rehearsal | Access to the enrolled test endpoint and an independent trusted channel | A staged overlap, client update, old-key retirement, and recovery from a lost client or host key are completed without accepting an untrusted replacement. |
+| Independent enrollment protocol review | Qualified reviewer independent of the implementation | The reviewer assesses the exact release candidate using [the review brief](enrollment-security-review.md); findings, fixes, retests, and accepted residual risks are recorded. |
+| Production release-key verification | Production signing key and public-key distribution through a channel independent of the release download | A release candidate is signed on a trusted machine and verified outside CI using a separately obtained fingerprint or allowed-signers file. |
+| Remote policy distribution, freshness proofs, and signed revocation metadata | A trust and rollback design that survives stale policy and stale local state together | A product decision selects remote administration; specify authenticated versioning, freshness, rollback, revocation, and recovery before implementation. |
+| Store-and-forward broker and asynchronous delivery | Product decision to queue work while endpoints or operators are offline | A use case requires asynchronous delivery and an envelope, replay/freshness rules, metadata limits, retention, cancellation, and independent audit are specified. |
+| Independent audit sink | Named retention owner and selected service | An owner accepts retention and access duties and a sink is selected; define outage and tamper-evidence behavior before integration. |
+| Interactive or writable execution profiles and general process sessions | Concrete administrative use cases and a confinement review for each profile | A use case cannot be served by a bounded read-only command; define process, filesystem, network, privilege, signal, output, and duration limits and validate them on each target. |
+| Administrative plane, richer roles, MFA, and dashboard/API | Product decision on multi-user operations and identity provider | An operator workflow requires centralized access; define role separation, authentication, audit, and authorization boundaries before adding a service. |
+| Local history, endpoint selection, aliases, and command composition | Usability requirements and an explicit local-data retention choice | Operators identify a workflow need; define how local history is protected and how composed requests remain individually reviewable and approvable. |
+| Hardware-backed keys, native overlay adapters, and automatic route selection | Target hardware or network requirement that embedded Tailcat and current key storage cannot meet | A supported deployment establishes the requirement and a threat-model review selects the adapter or key provider. |
