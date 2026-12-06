@@ -24,7 +24,8 @@ execution authority. A valid operator proposal also requires the policy's
 approval quorum. Any signed rejection in the submitted decision set rejects
 the submission. A policy operation may mark an explicit approval override,
 which requires at least two independent approvers and remains bound to the
-policy digest. Overrides cannot exceed the fixed read-only profile bounds.
+policy digest. Only alternate argument vectors listed in the signed policy
+can be approved; overrides cannot exceed the fixed read-only profile bounds.
 
 ## Transport and confidentiality
 

@@ -144,6 +144,39 @@ uptime, idle = map(float, base64.b64decode(result["stdout"]).split())
 assert uptime >= 0 and idle >= 0
 print("Verified uptime receipt, rejection, restart retry and authenticated lookup")
 PY
+
+# Exercise a policy-declared argv exception through proposal, inspection,
+# independent approval, SSH transport, and confined execution.
+"$client" propose -arguments-json '["^ID=", "/usr/lib/os-release"]' \
+    -policy "$work/policy.signed.json" -policy-authority-key "$work/policy-authority.pub" \
+    -key "$work/operator" -operator alice grep-os-release > "$work/override-proposal.json"
+"$client" inspect -policy "$work/policy.signed.json" -policy-authority-key "$work/policy-authority.pub" \
+    "$work/override-proposal.json" > "$work/override-inspection.json"
+python3 - "$work/override-inspection.json" <<'PY'
+import json, sys
+inspection = json.load(open(sys.argv[1]))
+assert inspection["uses_argument_override"] is True
+assert inspection["proposal"]["arguments"] == ["^ID=", "/usr/lib/os-release"]
+PY
+override_digest=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["digest"])' "$work/override-inspection.json")
+"$client" approve -policy "$work/policy.signed.json" -policy-authority-key "$work/policy-authority.pub" \
+    -key "$work/approver" -approver bob -digest "$override_digest" \
+    "$work/override-proposal.json" > "$work/override-approval-bob.json"
+"$client" approve -policy "$work/policy.signed.json" -policy-authority-key "$work/policy-authority.pub" \
+    -key "$work/carol" -approver carol -digest "$override_digest" \
+    "$work/override-proposal.json" > "$work/override-approval-carol.json"
+submit "$work/override-proposal.json" "$work/override-approval-bob.json" \
+    "$work/override-approval-carol.json" > "$work/override-result.json"
+grep '^ID=' /usr/lib/os-release > "$work/override-expected.txt"
+python3 - "$work/override-result.json" "$work/override-expected.txt" <<'PY'
+import base64, json, pathlib, sys
+result = json.load(open(sys.argv[1]))["response"]["result"]
+assert result["receipt"]["body"]["outcome"] == "completed", result
+assert len(result["receipt"]["body"]["decisions"]) == 2
+assert base64.b64decode(result["stdout"]) == pathlib.Path(sys.argv[2]).read_bytes()
+print("Verified policy-declared argument override with two approvers and confined execution")
+PY
+
 if [ "${SHELLLESS_CHECK_MONITOR:-0}" = 1 ]; then
     "$client" propose -policy "$work/policy.signed.json" -policy-authority-key "$work/policy-authority.pub" \
         -key "$work/operator" -operator alice htop > "$work/monitor.json"

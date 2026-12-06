@@ -17,8 +17,13 @@ import (
 )
 
 const (
-	maxTTL       = 5 * time.Minute
-	maxDecisions = 16
+	maxTTL                   = 5 * time.Minute
+	maxDecisions             = 16
+	maxArgumentCount         = 64
+	maxArgumentBytes         = 4096
+	maxArgumentVectorBytes   = 16 << 10
+	maxArgumentOverrideSets  = 8
+	maxArgumentOverrideBytes = 32 << 10
 )
 
 // Policy is a locally provisioned snapshot. Identifiers and key assignments
@@ -34,16 +39,17 @@ type Policy struct {
 }
 
 type Operation struct {
-	Operators        []string `json:"operators"`
-	Approvers        []string `json:"approvers"`
-	Quorum           int      `json:"quorum"`
-	Arguments        []string `json:"arguments"`
-	Executable       string   `json:"executable,omitempty"`
-	RuntimeProfile   string   `json:"runtime_profile,omitempty"`
-	TimeoutSeconds   int      `json:"timeout_seconds,omitempty"`
-	OutputLimitBytes int      `json:"output_limit_bytes,omitempty"`
-	ReadOnlyPaths    []string `json:"read_only_paths,omitempty"`
-	ApprovalOverride bool     `json:"approval_override,omitempty"`
+	Operators         []string   `json:"operators"`
+	Approvers         []string   `json:"approvers"`
+	Quorum            int        `json:"quorum"`
+	Arguments         []string   `json:"arguments"`
+	ArgumentOverrides [][]string `json:"argument_overrides,omitempty"`
+	Executable        string     `json:"executable,omitempty"`
+	RuntimeProfile    string     `json:"runtime_profile,omitempty"`
+	TimeoutSeconds    int        `json:"timeout_seconds,omitempty"`
+	OutputLimitBytes  int        `json:"output_limit_bytes,omitempty"`
+	ReadOnlyPaths     []string   `json:"read_only_paths,omitempty"`
+	ApprovalOverride  bool       `json:"approval_override,omitempty"`
 }
 
 type Authorized struct {
@@ -79,7 +85,7 @@ func (p Policy) Authorize(request protocol.Submission, now time.Time) (Authorize
 	}
 	operation, ok := p.Operations[proposal.Operation]
 	if !ok || !slices.Contains(operation.Operators, proposal.Operator) ||
-		!slices.Equal(proposal.Arguments, operation.Arguments) || !validOperation(operation) {
+		!AllowsArguments(operation, proposal.Arguments) || !validOperation(operation) {
 		return Authorized{}, errors.New("operation or arguments denied by endpoint policy")
 	}
 	operator := p.Operators[proposal.Operator]
@@ -127,6 +133,23 @@ func (p Policy) Authorize(request protocol.Submission, now time.Time) (Authorize
 }
 
 func validOperation(operation Operation) bool {
+	if !validArgumentVector(operation.Arguments) || len(operation.ArgumentOverrides) > maxArgumentOverrideSets {
+		return false
+	}
+	var overrideBytes int
+	for _, arguments := range operation.ArgumentOverrides {
+		if !validArgumentVector(arguments) {
+			return false
+		}
+		for _, argument := range arguments {
+			overrideBytes += len(argument)
+		}
+	}
+	if overrideBytes > maxArgumentOverrideBytes ||
+		(operation.ApprovalOverride != (len(operation.ArgumentOverrides) > 0)) ||
+		(operation.ApprovalOverride && (operation.Quorum < 2 || operation.Executable == "")) {
+		return false
+	}
 	if operation.Executable == "" {
 		return operation.RuntimeProfile == "" && operation.TimeoutSeconds == 0 &&
 			operation.OutputLimitBytes == 0 && len(operation.ReadOnlyPaths) == 0
@@ -148,6 +171,34 @@ func validOperation(operation Operation) bool {
 	return true
 }
 
+// AllowsArguments checks the policy default vector and any explicitly
+// enumerated vectors that require the operation's approval override quorum.
+func AllowsArguments(operation Operation, arguments []string) bool {
+	if slices.Equal(arguments, operation.Arguments) {
+		return true
+	}
+	if !operation.ApprovalOverride {
+		return false
+	}
+	return slices.ContainsFunc(operation.ArgumentOverrides, func(allowed []string) bool {
+		return slices.Equal(arguments, allowed)
+	})
+}
+
+func validArgumentVector(arguments []string) bool {
+	if len(arguments) > maxArgumentCount {
+		return false
+	}
+	total := 0
+	for _, argument := range arguments {
+		if len(argument) > maxArgumentBytes || strings.IndexByte(argument, 0) >= 0 {
+			return false
+		}
+		total += len(argument)
+	}
+	return total <= maxArgumentVectorBytes
+}
+
 func pathOverlaps(path, boundary string) bool {
 	within := func(child, parent string) bool {
 		rel, err := filepath.Rel(parent, child)
@@ -158,7 +209,7 @@ func pathOverlaps(path, boundary string) bool {
 
 // ValidateOperation checks the policy-declared execution profile and bounds.
 func ValidateOperation(operation Operation) error {
-	if !validOperation(operation) || (operation.ApprovalOverride && operation.Quorum < 2) {
+	if !validOperation(operation) {
 		return errors.New("invalid policy operation or execution bounds")
 	}
 	return nil

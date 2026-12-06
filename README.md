@@ -150,9 +150,11 @@ endpoint's policy. The policy lists operations, exact argument vectors, eligible
 operator and approver IDs, and the quorum for each operation. A policy-defined
 command also names its absolute executable, read-only runtime profile, timeout,
 output limit, and optional read-only paths. These settings are included in the
-policy digest. For a policy exception, set `approval_override: true` and a
-quorum of at least two. Artifact signing keys should be provisioned separately
-from SSH transport keys.
+policy digest. A policy exception lists alternate `argument_overrides`, sets
+`approval_override: true`, and requires a quorum of at least two. The operator
+can select one with `propose -arguments-json '["arg", "value"]'`; inspection
+shows that the proposal uses the override. Artifact signing keys should be
+provisioned separately from SSH transport keys.
 
 ```sh
 ./shellless-linux-amd64 propose -policy policy.json -policy-authority-key policy-authority.pub \

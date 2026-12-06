@@ -58,7 +58,9 @@ func RunReadonly(parent context.Context, operation authorization.Operation) Resu
 	defer cancel()
 	args := []string{
 		"--unshare-all", "--unshare-user", "--disable-userns", "--die-with-parent", "--as-pid-1", "--cap-drop", "ALL",
-		"--clearenv", "--ro-bind", "/usr", "/usr", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
+		"--clearenv", "--ro-bind", "/usr", "/usr",
+		"--ro-bind-try", "/lib", "/lib", "--ro-bind-try", "/lib64", "/lib64",
+		"--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
 	}
 	dirs := map[string]bool{}
 	for _, path := range paths {

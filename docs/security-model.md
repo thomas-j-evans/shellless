@@ -71,9 +71,11 @@ approvals bind that digest. Supply the signed policy and its trusted authority
 key to `shellless inspect` to show the effective operation settings before
 approval.
 
-An operation marked `approval_override` must have a quorum of at least two
-distinct approver keys. This represents a policy-authorized exception; the
-runtime profile's confinement limits cannot be overridden. The optional
+An operation marked `approval_override` must enumerate alternate argument
+vectors in the signed policy and have a quorum of at least two distinct
+approver keys. Inspection marks when a proposal uses one of these vectors.
+This represents a policy-authorized exception; the runtime profile's
+confinement limits cannot be overridden. The optional
 monitor opens a PTY for fixed read-only htop arguments, with a time limit,
 terminal output limit, separate PID and network namespaces, and a seccomp
 allowlist. It sees its namespace process list and selected host aggregate

@@ -6,7 +6,7 @@ if [ "$#" -ne 1 ] || [ ! -d "$1" ]; then
     exit 2
 fi
 work=$1
-for role in host client operator approver receipt policy-authority; do
+for role in host client operator approver carol receipt policy-authority; do
     ssh-keygen -q -t ed25519 -N '' -f "$work/$role"
     chmod 600 "$work/$role"
 done
@@ -21,11 +21,19 @@ policy = {
     "realm": "validation", "target": "local", "epoch": 1,
     "expires_at": int(time.time()) + 600,
     "operators": {"alice": key("operator")},
-    "approvers": {"bob": key("approver")},
+    "approvers": {"bob": key("approver"), "carol": key("carol")},
     "operations": {
         operation: {"operators": ["alice"], "approvers": ["bob"], "quorum": 1, "arguments": []}
         for operation in ("uptime", "htop")
     },
+}
+policy["operations"]["grep-os-release"] = {
+    "operators": ["alice"], "approvers": ["bob", "carol"], "quorum": 2,
+    "arguments": ["^PRETTY_NAME=", "/usr/lib/os-release"],
+    "argument_overrides": [["^ID=", "/usr/lib/os-release"]],
+    "executable": "/usr/bin/grep", "runtime_profile": "readonly-command",
+    "timeout_seconds": 5, "output_limit_bytes": 2048,
+    "read_only_paths": ["/usr/lib/os-release"], "approval_override": True,
 }
 (work / "policy.json").write_text(json.dumps(policy))
 PY

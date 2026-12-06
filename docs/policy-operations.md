@@ -1,10 +1,13 @@
 # Policy defined commands
 
 Every operation is selected by the endpoint's locally provisioned policy and
-requires its configured approval quorum. An operation can set
-`approval_override` to declare an exception that requires at least two
-independent approvers. The exception only changes authorization; it does not
-change the runtime limits.
+requires its configured approval quorum. `arguments` is the default exact
+argument vector. An operation can set `approval_override` and enumerate
+`argument_overrides` to let an operator request one of those alternate vectors;
+the operation must require at least two independent approvers. Approvers see
+the requested vector and whether it uses an override. The signed policy
+enumerates the exceptions, and approval binds to the exact request. Overrides
+do not change executable identity or runtime limits.
 
 For a policy-defined read-only command, set these additional operation fields:
 
@@ -13,15 +16,28 @@ For a policy-defined read-only command, set these additional operation fields:
   "operators": ["alice"],
   "approvers": ["bob", "carol"],
   "quorum": 2,
-  "arguments": ["/etc/os-release"],
-  "executable": "/usr/bin/cat",
+  "arguments": ["^PRETTY_NAME=", "/usr/lib/os-release"],
+  "argument_overrides": [["^ID=", "/usr/lib/os-release"]],
+  "executable": "/usr/bin/grep",
   "runtime_profile": "readonly-command",
   "timeout_seconds": 5,
   "output_limit_bytes": 2048,
-  "read_only_paths": ["/etc/os-release"],
+  "read_only_paths": ["/usr/lib/os-release"],
   "approval_override": true
 }
 ```
+
+An operator selects the alternate vector explicitly:
+
+```sh
+shellless propose -arguments-json '["^ID=", "/usr/lib/os-release"]' \
+  -policy policy.json -policy-authority-key policy-authority.pub \
+  -key operator -operator alice grep-os-release
+```
+
+If `-arguments-json` is omitted, the policy's default vector is used. Vectors
+that are neither the default nor an enumerated override are rejected, even if
+approvers sign them.
 
 Place that object under the operation's name in the policy `operations` map.
 `arguments` is an exact vector; Shellless never concatenates it into a command

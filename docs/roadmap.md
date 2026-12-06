@@ -49,9 +49,10 @@ Host/receipt key rotation and security review remain open; see the
 ## 3. Make policy and approvals govern execution
 
 Policy-defined read-only commands are implemented with signed policy binding,
-explicit argv, a required quorum, a bounded runtime profile, and a two-approver
-exception marker. The system-specific Bazzite diagnostic and target validation
-remain open; see the [implementation plan](luna-implementation-plan.md).
+explicit argv, a required quorum, and a bounded runtime profile. A policy may
+enumerate alternate argv vectors that need a two-approver exception quorum.
+The system-specific Bazzite diagnostic and target validation remain open; see
+the [implementation plan](luna-implementation-plan.md).
 
 - Remove hard-coded operation restrictions from the agent implementation.
 - Let endpoint policy define permitted operations, argument constraints,
