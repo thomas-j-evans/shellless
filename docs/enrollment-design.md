@@ -84,9 +84,26 @@ enrollment alone does not authorize an operation.
 
 The implementation currently pins
 [`github.com/flynn/noise` v1.1.0](https://pkg.go.dev/github.com/flynn/noise)
-as a prototype dependency. Its latest tagged release is dated February 2024;
-the dependency and handshake require maintenance, supply-chain, and security
-review before release. This document does not supersede v1 SSH enrollment or
-silently migrate existing request and policy state. The enrollment and audit
-tables are additive state migrations. Shellless is pre-v1 and formats may
-change before the first stable release.
+as a prototype dependency.
+
+### Existing third-party review evidence
+
+The [Cure53 2021 dnstt/TurboTunnel review](https://cure53.de/pentest-report_turbotunnel.pdf)
+examined dnstt's use of `flynn/noise` and reported nonce overflow and
+unconditional nonce increment on authentication failure, plus use of a
+deprecated Curve25519 API. The [GitHub advisory](https://github.com/flynn/noise/security/advisories/GHSA-g9mp-8g3h-3c5c)
+states the nonce issues were fixed in v1.0.0. The pinned v1.1.0 source checks
+nonce bounds before encryption/decryption, increments the receive nonce only
+after successful decryption, and uses `X25519` for Curve25519 operations
+([state.go](https://github.com/flynn/noise/blob/v1.1.0/state.go),
+[cipher_suite.go](https://github.com/flynn/noise/blob/v1.1.0/cipher_suite.go)).
+
+This evidence concerns the library and an older dnstt integration; it is not a
+review of Shellless's `Noise_XXpsk3_25519_ChaChaPoly_SHA256` configuration,
+invitation lifecycle, prologue binding, framing, or recovery behavior. An
+independent review of the current Shellless handshake and its use of the pinned
+library remains a release gate. Maintenance and supply-chain review also
+remain open. This document does not supersede v1 SSH enrollment or silently
+migrate existing request and policy state. The enrollment and audit tables are
+additive state migrations. Shellless is pre-v1 and formats may change before
+the first stable v1 release.
