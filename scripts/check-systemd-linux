@@ -141,7 +141,11 @@ submit() {
         "$work/proposal.json" "$work/approval.json"
 }
 
-sudo -n systemctl enable --now "$unit.service"
+if ! sudo -n systemctl enable --now "$unit.service"; then
+    sudo -n systemctl status --no-pager -l "$unit.service" >&2 || true
+    sudo -n journalctl -u "$unit.service" --no-pager -n 50 >&2 || true
+    exit 1
+fi
 read_address
 sudo -n cat "$state/enrollment-info" > "$work/enrollment-info.json"
 invitation=$(python3 - "$work/enrollment-info.json" <<'PY'
