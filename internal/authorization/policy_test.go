@@ -129,15 +129,21 @@ func TestPolicyCommandRuntimeAndExceptionQuorum(t *testing.T) {
 	if !validOperation(base) {
 		t.Fatal("valid policy command rejected")
 	}
+	external := base
+	external.Executable = "/opt/shellless/bin/diagnostic"
+	if !validOperation(external) {
+		t.Fatal("policy-defined executable outside /usr was rejected")
+	}
 	for _, mutate := range []struct {
 		name string
 		edit func(*Operation)
 	}{
-		{"shell path", func(op *Operation) { op.Executable = "/bin/sh" }},
+		{"relative executable", func(op *Operation) { op.Executable = "bin/diagnostic" }},
 		{"unknown profile", func(op *Operation) { op.RuntimeProfile = "interactive" }},
 		{"unbounded time", func(op *Operation) { op.TimeoutSeconds = 301 }},
 		{"oversized output", func(op *Operation) { op.OutputLimitBytes = 17 << 10 }},
 		{"state directory", func(op *Operation) { op.ReadOnlyPaths = []string{"/var/lib/shellless"} }},
+		{"temporary directory", func(op *Operation) { op.ReadOnlyPaths = []string{"/tmp/diagnostic"} }},
 		{"state ancestor", func(op *Operation) { op.ReadOnlyPaths = []string{"/etc"} }},
 		{"filesystem root", func(op *Operation) { op.ReadOnlyPaths = []string{"/"} }},
 		{"exception without quorum", func(op *Operation) { op.Quorum = 1 }},

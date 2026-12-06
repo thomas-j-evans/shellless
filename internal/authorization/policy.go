@@ -154,8 +154,11 @@ func validOperation(operation Operation) bool {
 		return operation.RuntimeProfile == "" && operation.TimeoutSeconds == 0 &&
 			operation.OutputLimitBytes == 0 && len(operation.ReadOnlyPaths) == 0
 	}
-	if !strings.HasPrefix(operation.Executable, "/usr/") ||
-		!filepath.IsAbs(operation.Executable) || filepath.Clean(operation.Executable) != operation.Executable ||
+	if !filepath.IsAbs(operation.Executable) || filepath.Clean(operation.Executable) != operation.Executable ||
+		operation.Executable == "/" || pathOverlaps(operation.Executable, "/proc") ||
+		pathOverlaps(operation.Executable, "/sys") || pathOverlaps(operation.Executable, "/dev") ||
+		pathOverlaps(operation.Executable, "/run") || pathOverlaps(operation.Executable, "/tmp") ||
+		pathOverlaps(operation.Executable, "/etc/shellless") || pathOverlaps(operation.Executable, "/var/lib/shellless") ||
 		operation.RuntimeProfile != "readonly-command" || operation.TimeoutSeconds < 1 ||
 		operation.TimeoutSeconds > 300 || operation.OutputLimitBytes < 1 || operation.OutputLimitBytes > 16<<10 {
 		return false
@@ -163,7 +166,7 @@ func validOperation(operation Operation) bool {
 	for _, path := range operation.ReadOnlyPaths {
 		if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" ||
 			pathOverlaps(path, "/proc") || pathOverlaps(path, "/sys") ||
-			pathOverlaps(path, "/dev") || pathOverlaps(path, "/run") ||
+			pathOverlaps(path, "/dev") || pathOverlaps(path, "/run") || pathOverlaps(path, "/tmp") ||
 			pathOverlaps(path, "/etc/shellless") || pathOverlaps(path, "/var/lib/shellless") {
 			return false
 		}

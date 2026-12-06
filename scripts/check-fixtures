@@ -11,7 +11,7 @@ for role in host client operator approver carol receipt policy-authority; do
     chmod 600 "$work/$role"
 done
 python3 - "$work" <<'PY'
-import base64, json, pathlib, sys, time
+import base64, json, os, pathlib, sys, time
 work = pathlib.Path(sys.argv[1])
 def key(role):
     fields = (work / (role + ".pub")).read_text().split()
@@ -31,7 +31,8 @@ policy["operations"]["grep-os-release"] = {
     "operators": ["alice"], "approvers": ["bob", "carol"], "quorum": 2,
     "arguments": ["^PRETTY_NAME=", "/usr/lib/os-release"],
     "argument_overrides": [["^ID=", "/usr/lib/os-release"]],
-    "executable": "/usr/bin/grep", "runtime_profile": "readonly-command",
+    "executable": os.environ.get("SHELLLESS_CHECK_EXECUTABLE", "/usr/bin/grep"),
+    "runtime_profile": "readonly-command",
     "timeout_seconds": 5, "output_limit_bytes": 2048,
     "read_only_paths": ["/usr/lib/os-release"], "approval_override": True,
 }

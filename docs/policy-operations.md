@@ -41,10 +41,12 @@ approvers sign them.
 
 Place that object under the operation's name in the policy `operations` map.
 `arguments` is an exact vector; Shellless never concatenates it into a command
-string. The executable must be an absolute path below `/usr`. Runtime bounds
-are 1–300 seconds and at most 16 KiB for each output stream. Read-only paths
+string. The executable must be an absolute, canonical file path. The profile
+exposes `/usr` read-only and mounts a policy-selected executable outside
+`/usr` as a read-only file. Runtime bounds are 1–300 seconds and at most
+16 KiB for each output stream. Read-only paths
 must be absolute, canonical, existing paths and cannot expose `/proc`, `/sys`,
-`/dev`, `/run`, or the agent's configuration and state directories. Bubblewrap
+`/dev`, `/run`, `/tmp`, or the agent's configuration and state directories. Bubblewrap
 and the syscall filter must establish the confinement or execution fails
 closed.
 

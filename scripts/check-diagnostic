@@ -10,18 +10,21 @@ client=$1
 agent=$2
 stream=${3-}
 work=$(mktemp -d)
+executable_dir=$(mktemp -d /var/tmp/shellless-check-executable.XXXXXX)
+cp /usr/bin/grep "$executable_dir/grep"
+chmod 0555 "$executable_dir/grep"
 pid=
 cleanup() {
     if [ -n "$pid" ]; then
         kill "$pid" 2>/dev/null || true
         wait "$pid" 2>/dev/null || true
     fi
-    rm -rf "$work"
+	rm -rf "$work" "$executable_dir"
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
-"$(dirname "$0")/check-fixtures" "$work"
+SHELLLESS_CHECK_EXECUTABLE="$executable_dir/grep" "$(dirname "$0")/check-fixtures" "$work"
 "$client" policy-sign -policy "$work/policy.json" -key "$work/policy-authority" > "$work/policy.signed.json"
 
 run_agent() {

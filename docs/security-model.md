@@ -60,8 +60,8 @@ Legacy receipts created before audit links are not retroactively chained.
 ## Execution profiles
 
 The built-in uptime operation reads a fixed procfs path in the agent process.
-Policy can also define a `readonly-command` operation with an absolute
-`/usr/...` executable, an exact argument vector, explicit read-only path
+Policy can also define a `readonly-command` operation with a policy-selected
+absolute executable, an exact argument vector, explicit read-only path
 mounts, a timeout up to 300 seconds, and a separate stdout/stderr limit up to
 16 KiB. The command runs without a shell, environment, network, writeable host
 filesystem, capabilities, or subprocess creation. Bubblewrap and the syscall

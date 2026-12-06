@@ -48,6 +48,10 @@ func RunReadonly(parent context.Context, operation authorization.Operation) Resu
 		result.Stderr = []byte("invalid read-only path policy\n")
 		return result
 	}
+	if err := canonicalExecutable(operation.Executable); err != nil {
+		result.Stderr = []byte("invalid policy executable\n")
+		return result
+	}
 	filter, err := monitor.ReadOnlyFilter()
 	if err != nil {
 		result.Stderr = []byte("could not establish command syscall restrictions\n")
@@ -63,6 +67,18 @@ func RunReadonly(parent context.Context, operation authorization.Operation) Resu
 		"--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
 	}
 	dirs := map[string]bool{}
+	executableInUsr := within(operation.Executable, "/usr")
+	executableMounted := executableInUsr
+	for _, path := range paths {
+		if within(operation.Executable, path) {
+			executableMounted = true
+		}
+	}
+	if !executableMounted {
+		for dir := filepath.Dir(operation.Executable); dir != "/"; dir = filepath.Dir(dir) {
+			dirs[dir] = true
+		}
+	}
 	for _, path := range paths {
 		for dir := filepath.Dir(path); dir != "/"; dir = filepath.Dir(dir) {
 			dirs[dir] = true
@@ -80,6 +96,9 @@ func RunReadonly(parent context.Context, operation authorization.Operation) Resu
 	})
 	for _, dir := range orderedDirs {
 		args = append(args, "--dir", dir)
+	}
+	if !executableMounted {
+		args = append(args, "--ro-bind", operation.Executable, operation.Executable)
 	}
 	for _, path := range paths {
 		args = append(args, "--ro-bind", path, path)
@@ -122,7 +141,8 @@ func canonicalPaths(input []string) ([]string, error) {
 	for _, path := range input {
 		if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" ||
 			reserved(path, "/proc") || reserved(path, "/sys") || reserved(path, "/dev") ||
-			reserved(path, "/run") || overlaps(path, "/etc/shellless") || overlaps(path, "/var/lib/shellless") {
+			reserved(path, "/run") || reserved(path, "/tmp") ||
+			overlaps(path, "/etc/shellless") || overlaps(path, "/var/lib/shellless") {
 			return nil, errors.New("path is outside the read-only policy boundary")
 		}
 		resolved, err := filepath.EvalSymlinks(path)
@@ -132,6 +152,32 @@ func canonicalPaths(input []string) ([]string, error) {
 		paths = append(paths, path)
 	}
 	return paths, nil
+}
+
+func canonicalExecutable(path string) error {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" ||
+		reserved(path, "/proc") || reserved(path, "/sys") || reserved(path, "/dev") ||
+		reserved(path, "/run") || reserved(path, "/tmp") ||
+		overlaps(path, "/etc/shellless") || overlaps(path, "/var/lib/shellless") {
+		return errors.New("executable path is outside the runtime boundary")
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil || resolved != path {
+		return errors.New("executable must exist without symlink traversal")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+		return errors.New("executable is not a regular executable file")
+	}
+	return nil
+}
+
+func within(path, parent string) bool {
+	rel, err := filepath.Rel(parent, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func overlaps(path, boundary string) bool {
