@@ -148,7 +148,7 @@ assert uptime >= 0 and idle >= 0
 print("Verified uptime receipt, rejection, restart retry and authenticated lookup")
 PY
 
-# Exercise a policy-declared argv exception through proposal, inspection,
+# Exercise a policy-authorized bounded argv override through proposal, inspection,
 # independent approval, SSH transport, and confined execution.
 "$client" propose -arguments-json '["^ID=", "/usr/lib/os-release"]' \
     -policy "$work/policy.signed.json" -policy-authority-key "$work/policy-authority.pub" \
@@ -177,7 +177,7 @@ result = json.load(open(sys.argv[1]))["response"]["result"]
 assert result["receipt"]["body"]["outcome"] == "completed", result
 assert len(result["receipt"]["body"]["decisions"]) == 2
 assert base64.b64decode(result["stdout"]) == pathlib.Path(sys.argv[2]).read_bytes()
-print("Verified policy-declared argument override with two approvers and confined execution")
+print("Verified arbitrary bounded argv override with two approvers and confined execution")
 PY
 
 if [ "${SHELLLESS_CHECK_MONITOR:-0}" = 1 ]; then

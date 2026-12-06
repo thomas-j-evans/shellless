@@ -2,12 +2,13 @@
 
 Every operation is selected by the endpoint's locally provisioned policy and
 requires its configured approval quorum. `arguments` is the default exact
-argument vector. An operation can set `approval_override` and enumerate
-`argument_overrides` to let an operator request one of those alternate vectors;
-the operation must require at least two independent approvers. Approvers see
-the requested vector and whether it uses an override. The signed policy
-enumerates the exceptions, and approval binds to the exact request. Overrides
-do not change executable identity or runtime limits.
+argument vector. An operation can set `approval_override` to permit a bounded
+alternate vector after at least two independent approvers approve the exact
+proposal. If `argument_overrides` is present, it narrows the alternate vectors
+to that explicit set; omit it to let approvers authorize any vector within the
+agent's fixed size and byte bounds. Approvers see the full vector and whether
+it differs from the default. Overrides do not change executable identity or
+runtime limits.
 
 For a policy-defined read-only command, set these additional operation fields:
 
@@ -35,9 +36,11 @@ shellless propose -arguments-json '["^ID=", "/usr/lib/os-release"]' \
   -key operator -operator alice grep-os-release
 ```
 
-If `-arguments-json` is omitted, the policy's default vector is used. Vectors
-that are neither the default nor an enumerated override are rejected, even if
-approvers sign them.
+If `-arguments-json` is omitted, the policy's default vector is used. When
+`approval_override` is enabled and `argument_overrides` is omitted, any bounded
+vector can be proposed; the configured approval quorum must sign that exact
+request. When the policy lists `argument_overrides`, only the default and those
+listed vectors are available.
 
 Place that object under the operation's name in the policy `operations` map.
 `arguments` is an exact vector; Shellless never concatenates it into a command

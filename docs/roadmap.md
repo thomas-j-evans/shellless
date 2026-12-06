@@ -56,9 +56,10 @@ See the
 
 Policy-defined read-only commands are implemented with signed policy binding,
 explicit argv, a required quorum, and a bounded runtime profile. A policy may
-enumerate alternate argv vectors that need a two-approver exception quorum.
-The system-specific Bazzite diagnostic and target validation remain open; see
-the [implementation plan](luna-implementation-plan.md).
+require a two-approver quorum for any bounded argv override, or narrow the
+override to explicitly enumerated vectors. The system-specific Bazzite
+diagnostic and target validation remain open; see the
+[implementation plan](luna-implementation-plan.md).
 
 - Remove hard-coded operation restrictions from the agent implementation.
 - Let endpoint policy define permitted operations, argument constraints,

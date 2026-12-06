@@ -39,10 +39,11 @@ type Policy struct {
 }
 
 type Operation struct {
-	Operators         []string   `json:"operators"`
-	Approvers         []string   `json:"approvers"`
-	Quorum            int        `json:"quorum"`
-	Arguments         []string   `json:"arguments"`
+	Operators []string `json:"operators"`
+	Approvers []string `json:"approvers"`
+	Quorum    int      `json:"quorum"`
+	Arguments []string `json:"arguments"`
+	// An empty list allows any bounded alternate vector when ApprovalOverride is true.
 	ArgumentOverrides [][]string `json:"argument_overrides,omitempty"`
 	Executable        string     `json:"executable,omitempty"`
 	RuntimeProfile    string     `json:"runtime_profile,omitempty"`
@@ -146,7 +147,7 @@ func validOperation(operation Operation) bool {
 		}
 	}
 	if overrideBytes > maxArgumentOverrideBytes ||
-		(operation.ApprovalOverride != (len(operation.ArgumentOverrides) > 0)) ||
+		(len(operation.ArgumentOverrides) > 0 && !operation.ApprovalOverride) ||
 		(operation.ApprovalOverride && (operation.Quorum < 2 || operation.Executable == "")) {
 		return false
 	}
@@ -174,14 +175,18 @@ func validOperation(operation Operation) bool {
 	return true
 }
 
-// AllowsArguments checks the policy default vector and any explicitly
-// enumerated vectors that require the operation's approval override quorum.
+// AllowsArguments checks the policy default vector and approval-authorized
+// vectors. If the policy declares no ArgumentOverrides, any bounded vector
+// can be proposed and the operation's quorum must approve that exact vector.
 func AllowsArguments(operation Operation, arguments []string) bool {
 	if slices.Equal(arguments, operation.Arguments) {
 		return true
 	}
-	if !operation.ApprovalOverride {
+	if !operation.ApprovalOverride || !validArgumentVector(arguments) {
 		return false
+	}
+	if len(operation.ArgumentOverrides) == 0 {
+		return true
 	}
 	return slices.ContainsFunc(operation.ArgumentOverrides, func(allowed []string) bool {
 		return slices.Equal(arguments, allowed)

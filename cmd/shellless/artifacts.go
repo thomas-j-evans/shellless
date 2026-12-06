@@ -22,7 +22,7 @@ func propose(args []string) error {
 	authorityPath := flags.String("policy-authority-key", "", "trusted policy authority Ed25519 public key")
 	keyPath := flags.String("key", "", "operator Ed25519 private key")
 	operator := flags.String("operator", "", "operator ID")
-	argumentsJSON := flags.String("arguments-json", "", "explicit JSON string array for a policy-declared argument override")
+	argumentsJSON := flags.String("arguments-json", "", "explicit JSON string array for an approval-authorized argument override")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}

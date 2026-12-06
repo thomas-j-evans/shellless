@@ -134,6 +134,15 @@ func TestPolicyCommandRuntimeAndExceptionQuorum(t *testing.T) {
 	if !validOperation(external) {
 		t.Fatal("policy-defined executable outside /usr was rejected")
 	}
+	flexible := base
+	flexible.ArgumentOverrides = nil
+	if !validOperation(flexible) || !AllowsArguments(flexible, []string{"refresh", "--force", "--yes"}) {
+		t.Fatal("unlisted bounded argv was rejected despite policy-enabled approval override")
+	}
+	if AllowsArguments(flexible, []string{strings.Repeat("x", maxArgumentBytes+1)}) ||
+		AllowsArguments(flexible, []string{"bad\x00arg"}) {
+		t.Fatal("approval override bypassed the agent's argument bounds")
+	}
 	for _, mutate := range []struct {
 		name string
 		edit func(*Operation)
@@ -183,7 +192,7 @@ func TestApprovalOverrideNeedsConfiguredQuorum(t *testing.T) {
 	}
 	operation := Operation{
 		Operators: []string{"alice"}, Approvers: []string{"bob", "carol"}, Quorum: 2,
-		Arguments: []string{"status"}, ArgumentOverrides: [][]string{{"refresh", "--force"}},
+		Arguments:  []string{"status"},
 		Executable: "/usr/bin/rpm-ostree", RuntimeProfile: "readonly-command",
 		TimeoutSeconds: 30, OutputLimitBytes: 8192, ReadOnlyPaths: []string{"/ostree/deploy"},
 		ApprovalOverride: true,
@@ -198,11 +207,12 @@ func TestApprovalOverrideNeedsConfiguredQuorum(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	proposal, err := (protocol.Proposal{
+	proposalBody := protocol.Proposal{
 		Version: protocol.Version, ID: "0123456789abcdef0123456789abcdef", Realm: "lab", Target: "host",
 		Operator: "alice", Policy: policyDigest, Operation: "rpm-ostree", Arguments: []string{"refresh", "--force"},
 		IssuedAt: 990, ExpiresAt: 1010,
-	}).Sign(operatorPrivate)
+	}
+	proposal, err := proposalBody.Sign(operatorPrivate)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,10 +220,10 @@ func TestApprovalOverrideNeedsConfiguredQuorum(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	decision := func(name, choice string, key ed25519.PrivateKey) protocol.Signed[protocol.Decision] {
+	decision := func(digest [32]byte, name, choice string, key ed25519.PrivateKey) protocol.Signed[protocol.Decision] {
 		t.Helper()
 		signed, err := (protocol.Decision{
-			Version: protocol.Version, Proposal: proposalDigest, Approver: name, Choice: choice,
+			Version: protocol.Version, Proposal: digest, Approver: name, Choice: choice,
 		}).Sign(key)
 		if err != nil {
 			t.Fatal(err)
@@ -221,23 +231,42 @@ func TestApprovalOverrideNeedsConfiguredQuorum(t *testing.T) {
 		return signed
 	}
 	one := protocol.Submission{Proposal: proposal, Decisions: []protocol.Signed[protocol.Decision]{
-		decision("bob", protocol.Approve, aPrivate),
+		decision(proposalDigest, "bob", protocol.Approve, aPrivate),
 	}}
 	if _, err := policy.Authorize(one, now); err == nil || !strings.Contains(err.Error(), "insufficient") {
 		t.Fatalf("one approval authorized an override: %v", err)
 	}
 	two := one
-	two.Decisions = append(two.Decisions, decision("carol", protocol.Approve, bPrivate))
+	two.Decisions = append(two.Decisions, decision(proposalDigest, "carol", protocol.Approve, bPrivate))
 	if _, err := policy.Authorize(two, now); err != nil {
-		t.Fatalf("declared override with quorum was denied: %v", err)
+		t.Fatalf("unlisted argv with approval override quorum was denied: %v", err)
 	}
-	mutated := two
-	mutated.Proposal.Body.Arguments = []string{"refresh", "--force", "--unverified"}
-	mutated.Proposal, err = mutated.Proposal.Body.Sign(operatorPrivate)
+	proposalBody.Arguments = []string{"refresh", "--force", "--unverified"}
+	mutatedProposal, err := proposalBody.Sign(operatorPrivate)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := policy.Authorize(mutated, now); err == nil {
-		t.Fatal("undeclared arguments were authorized by override approvals")
+	tampered := two
+	tampered.Proposal = mutatedProposal
+	if _, err := policy.Authorize(tampered, now); err == nil {
+		t.Fatal("approvals for one argv were reused for a different argv")
+	}
+	mutatedDigest, err := protocol.Digest(mutatedProposal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mutated := protocol.Submission{Proposal: mutatedProposal, Decisions: []protocol.Signed[protocol.Decision]{
+		decision(mutatedDigest, "bob", protocol.Approve, aPrivate),
+		decision(mutatedDigest, "carol", protocol.Approve, bPrivate),
+	}}
+	if _, err := policy.Authorize(mutated, now); err != nil {
+		t.Fatalf("second exact proposal with approval quorum was denied: %v", err)
+	}
+	restricted := operation
+	restricted.ApprovalOverride = false
+	restrictedPolicy := policy
+	restrictedPolicy.Operations = map[string]Operation{"rpm-ostree": restricted}
+	if _, err := restrictedPolicy.Authorize(mutated, now); err == nil {
+		t.Fatal("unlisted argv was accepted after policy disabled approval overrides")
 	}
 }
