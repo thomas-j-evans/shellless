@@ -211,7 +211,12 @@ if "$client" receipt -identity "$work/client" -address "$address" -known-hosts "
     echo "service accepted a revoked operator" >&2
     exit 1
 fi
-grep -q 'receipt lookup denied' "$work/revoked.log"
+if ! grep -q 'receipt lookup denied' "$work/revoked.log"; then
+    echo "revoked operator lookup failed for an unexpected reason:" >&2
+    cat "$work/revoked.log" >&2
+    exit 1
+fi
+echo "Systemd policy revocation denied the prior operator"
 
 # Exercise disable and uninstall, including listener shutdown and optional
 # removal of all endpoint state in this disposable test installation.
