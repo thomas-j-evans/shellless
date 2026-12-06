@@ -1,0 +1,157 @@
+# Roadmap
+
+This roadmap captures the next product goals for Shellless. The test workstation
+workflow is temporary; packaging and enrollment should become deliberate,
+reviewable parts of the product.
+
+## 1. Embed Tailcat transport
+
+- Embed Tailcat in both the client and agent so users do not need a separate
+  Tailcat installation.
+- Keep the transport replaceable, with direct TCP and external stream providers
+  still available where useful.
+- Define how peers discover and exchange the Tailcat connection address without
+  treating the address as the agent's identity.
+
+## 2. Secure agent enrollment
+
+- Add an enrollment flow that creates agent and client identities and binds
+  them to an endpoint and policy.
+- Provide a simple way for the agent to obtain the client's public key and for
+  the client to obtain the agent's public host key for `known_hosts`.
+- Support a short-lived, one-time enrollment secret that can bootstrap an
+  authenticated encrypted exchange of public enrollment data over an
+  untrusted transport.
+- Keep private keys on the machine that uses them; make revocation and
+  re-enrollment explicit.
+- Document the trust model and avoid relying on an unauthenticated exchange
+  alone to establish identity.
+
+## 3. Make policy and approvals govern execution
+
+- Remove hard-coded operation restrictions from the agent implementation.
+- Let endpoint policy define permitted operations, argument constraints,
+  operators, approvers, approval quorum, and expiry.
+- Allow policy to require approval for any operation and to define when an
+  approval can override a default restriction.
+- Keep execution structured and auditable; approvals must bind to the exact
+  operation, arguments, target, policy version, and expiry.
+- Preserve fail-closed behavior when policy or approval requirements are not
+  met.
+
+## 4. Minimal, reversible agent lifecycle
+
+- Provide a minimal setup that can keep the agent available across reboots,
+  with clear user and filesystem permissions.
+- Make persistent service installation optional and easy to inspect.
+- Provide a matching removal procedure that stops and disables the service,
+  removes installed files and configuration as selected by the operator, and
+  explains how identity and state data are handled.
+- Keep interactive foreground operation available for testing and recovery.
+
+## 5. Validate the full lifecycle
+
+- Exercise enrollment, authenticated connection, policy-approved execution,
+  restart recovery, revocation, upgrade, and removal on a test workstation.
+- Verify that identity, policy, and replay state survive the intended lifecycle
+  and that removal does not leave an active service behind.
+
+## Transcript gap audit
+
+Compared with `ssh-on-a-stick-transcript.md`, the current repository has the
+following additional gaps:
+
+- **No persistent endpoint-to-broker control plane.** The agent listens for
+  SSH connections; there is no registration, heartbeat, endpoint discovery,
+  reconnect/backoff, queued delivery, cancellation, or offline approval flow.
+  This was later deferred with the broker, but remains needed if asynchronous
+  administration becomes a product goal.
+- **No general structured execution engine.** `uptime` and the confined `htop`
+  monitor are hard-coded in the agent. Policy selects exact operation names and
+  argument vectors, but cannot define executable paths, environment, working
+  directory, time/resource limits, or execution profiles. There is no generic
+  policy-authorized execution or approval override mechanism.
+- **No general interactive-process model.** The PTY protocol is dedicated to
+  `htop`; there are no policy-bound process sessions, configurable session
+  duration, signal rules, environment allowlists, scoped editors, or runtime
+  profiles. Interactive shells remain intentionally unsupported.
+- **No client-side shell conveniences.** There is no local command history,
+  endpoint selection, aliases, local pipeline composition, or separately
+  authorized redirection/command graph.
+- **Limited identity and policy lifecycle.** SSH client and host keys,
+  operator and approver signing keys, receipt keys, and policy are provisioned
+  separately by hand. There is no root authority, certificate chain, signed
+  policy distribution, enrollment protocol, or signed revocation/freshness
+  metadata. Epoch and persisted state prevent some rollback, but policy
+  freshness still depends on endpoint administration and clock correctness.
+- **Receipts are not a distributed audit log.** Receipts bind a request,
+  decisions, outcome, and output digests, but do not form a sequence or hash
+  chain. There is no external/tamper-evident audit sink, independent retention,
+  auditor role, or checkpoint mechanism. The endpoint can suppress records.
+- **No administrative plane or roles.** There is no dashboard, API, central
+  connection administrator, viewer/operator/approver/admin/auditor role model,
+  MFA integration, or multi-user session management. CLI approval exists, but
+  it uses files and does not provide interactive pending-approval delivery.
+- **No generic broker abstraction beyond stream providers.** Direct TCP and an
+  explicit stdin/stdout stream provider work. Tailcat is currently an external
+  process; native Tailnet/Headscale/WireGuard support, asynchronous brokers,
+  transport negotiation, and automatic path selection are absent.
+- **No confidentiality layer above SSH.** SSH protects the client-agent
+  connection, including through a byte-stream provider. Proposals and
+  decisions are signed, but there is no independently encrypted application
+  envelope or forward-secret application session for store-and-forward
+  brokers.
+- **Limited production validation scope.** Release validation covers Linux
+  builds and selected runtime checks; the documented deployment baseline is
+  Ubuntu 24.04. Bazzite and other Atomic/Fedora variants are not yet validated.
+
+## Divergences from the transcript
+
+- The project moved from the original VLAN/bastion idea to a no-mandatory-broker
+  client-agent protocol. Tailcat and other connectivity services are meant to
+  provide reachability, not authority. This is an intentional architecture
+  decision, not an unfinished bastion implementation.
+- The transcript's preferred name became **Warrant**, but the repository and
+  binary remain **Shellless**. Naming and compatibility are unresolved.
+- The transcript described an end-to-end encrypted broker protocol with opaque
+  envelopes. The current protocol instead uses end-to-end SSH between client
+  and agent, with signed proposal, approval, and receipt artifacts. That is
+  sufficient for a live byte-stream provider, but not for a broker that stores
+  and forwards messages.
+- The transcript proposed broad policy-selected structured processes and
+  confinement profiles. The current implementation has two fixed operations;
+  the existing policy cannot override those code-level restrictions. This is
+  a product gap, not an intended final restriction.
+- The transcript proposed optional direct tailnet and ad hoc Tailcat paths.
+  The current implementation supports direct TCP and user-specified stream
+  providers only; neither transport is embedded or discovered automatically.
+- Several transcript security goals remain design requirements rather than
+  delivered features: hardware-backed keys, MFA, signed revocation, independent
+  audit retention, metadata minimization, and availability across brokers.
+
+## Requirements to preserve from the transcript
+
+- **No shell interpretation.** General execution must pass an explicit
+  executable path and argument vector; never build a command string for
+  `/bin/sh -c`. Client-side pipelines and redirection must be explicit,
+  reviewable operations.
+- **Approval is not confinement.** A valid approval records intent, but the
+  endpoint still needs runtime controls for filesystem access, subprocesses,
+  signals, networking, privilege, output, and duration. Interactive programs
+  must be reviewed for shell escapes and other authority beyond their name.
+- **Clarify the network promise.** “No public application listener” is a
+  different goal from “strict outbound-only networking.” Tailcat may use direct
+  UDP paths or DERP relays, and direct tailnet access is also intended to be
+  allowed. Specify and validate the required egress behavior and exposure for
+  each transport.
+- **Keep endpoint identity independent of transport.** Switching between TCP,
+  Tailnet, Tailcat, or an optional broker must not change endpoint identity,
+  approvals, policy scope, or replay protection.
+- **Set a production release gate.** Do not describe a build as production
+  ready until the trust model and implementation have had security review,
+  release artifacts are independently verifiable, and installation, recovery,
+  revocation, upgrade, and removal are validated on supported systems.
+- **Keep the broker boundary explicit.** A live connectivity provider may
+  forward an encrypted stream. A future store-and-forward broker needs a
+  separately specified encrypted envelope, metadata limits, retention policy,
+  and independent audit path; it must not gain authority by holding messages.
