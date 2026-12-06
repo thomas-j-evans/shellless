@@ -71,9 +71,11 @@ the [implementation plan](luna-implementation-plan.md).
 
 ## 4. Minimal, reversible agent lifecycle
 
-The deployment guide now documents the reversible service lifecycle and the
-Ubuntu systemd validation script covers restart and revocation. A real reboot,
-upgrade, and removal run on the Bazzite workstation remains open.
+The deployment guide documents the reversible service lifecycle. The Ubuntu
+systemd validation script covers enable, restart and replay recovery, atomic
+binary replacement, revocation, disable, service removal, and listener/state
+cleanup. A real reboot and lifecycle run on the Bazzite workstation remain
+open.
 
 - Provide a minimal setup that can keep the agent available across reboots,
   with clear user and filesystem permissions.

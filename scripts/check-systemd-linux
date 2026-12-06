@@ -20,10 +20,11 @@ work=$(mktemp -d)
 suffix=$(printf '%s' "${work##*.}" | tr '[:upper:]' '[:lower:]')
 account="sless-$suffix"
 unit="shellless-test-$suffix"
-unitfile="/run/systemd/system/$unit.service"
+unitfile="/etc/systemd/system/$unit.service"
 enrollment="/run/$unit"
 state="/var/lib/$unit"
 binary="/usr/local/bin/$unit"
+staged_binary="$binary.new"
 created_user=false
 created_enrollment=false
 created_state=false
@@ -31,13 +32,14 @@ created_unit=false
 created_binary=false
 cleanup() {
     if [ "$created_unit" = true ]; then
-        sudo -n systemctl stop "$unit.service" || true
+        sudo -n systemctl disable --now "$unit.service" || true
         sudo -n rm -f "$unitfile"
         sudo -n systemctl daemon-reload || true
     fi
     if [ "$created_enrollment" = true ]; then sudo -n rm -rf "$enrollment"; fi
     if [ "$created_state" = true ]; then sudo -n rm -rf "$state"; fi
     if [ "$created_binary" = true ]; then sudo -n rm -f "$binary"; fi
+    sudo -n rm -f "$staged_binary" || true
     if [ "$created_user" = true ]; then sudo -n userdel "$account"; fi
     rm -rf "$work"
 }
@@ -48,6 +50,7 @@ test ! -e "$unitfile"
 test ! -e "$enrollment"
 test ! -e "$state"
 test ! -e "$binary"
+test ! -e "$staged_binary"
 sudo -n useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "$account"
 created_user=true
 sudo -n mkdir "$enrollment"
@@ -122,13 +125,22 @@ submit() {
         -receipt-key "$work/receipt.pub" "$work/proposal.json" "$work/approval.json"
 }
 
-sudo -n systemctl start "$unit.service"
+sudo -n systemctl enable --now "$unit.service"
 read_address
 submit > "$work/initial.json"
 sudo -n systemctl restart "$unit.service"
 read_address
 submit > "$work/restarted.json"
 cmp "$work/initial.json" "$work/restarted.json"
+
+# Replace the executable atomically as an upgrade would, then confirm the
+# durable replay result remains available from the retained state database.
+sudo -n install -m 0755 -o root -g root "$agent" "$staged_binary"
+sudo -n mv -f "$staged_binary" "$binary"
+sudo -n systemctl restart "$unit.service"
+read_address
+submit > "$work/upgraded.json"
+cmp "$work/initial.json" "$work/upgraded.json"
 
 python3 - "$work/policy.json" "$work/revoked.json" <<'PY'
 import json, pathlib, sys
@@ -148,4 +160,39 @@ if "$client" receipt -identity "$work/client" -address "$address" -known-hosts "
     exit 1
 fi
 grep -q 'receipt lookup denied' "$work/revoked.log"
-echo "Verified unprivileged systemd startup, durable restart, and policy revocation"
+
+# Exercise disable and uninstall, including listener shutdown and optional
+# removal of all endpoint state in this disposable test installation.
+sudo -n systemctl disable --now "$unit.service"
+if systemctl is-active --quiet "$unit.service"; then
+    echo "service remained active after disable --now" >&2
+    exit 1
+fi
+python3 - "$address" <<'PY'
+import socket, sys
+host, port = sys.argv[1].rsplit(":", 1)
+try:
+    conn = socket.create_connection((host, int(port)), timeout=1)
+except OSError:
+    pass
+else:
+    conn.close()
+    raise SystemExit("agent listener remained reachable after service stop")
+PY
+sudo -n rm -f "$unitfile"
+sudo -n systemctl daemon-reload
+sudo -n systemctl reset-failed "$unit.service" || true
+load_state=$(systemctl show -p LoadState --value "$unit.service" 2>/dev/null || true)
+test "$load_state" = not-found
+sudo -n rm -rf "$enrollment" "$state"
+sudo -n rm -f "$binary" "$staged_binary"
+test ! -e "$enrollment"
+test ! -e "$state"
+test ! -e "$binary"
+sudo -n userdel "$account"
+created_unit=false
+created_enrollment=false
+created_state=false
+created_binary=false
+created_user=false
+echo "Verified unprivileged startup, durable restart and upgrade, revocation, and service removal"

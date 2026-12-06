@@ -104,8 +104,11 @@ defaults enrollment to disabled.
 
 On a disposable native Linux host, the release validation workflow runs
 `scripts/check-systemd-linux` against the verified artifacts. It installs
-the service unit with temporary paths and an isolated account, checks that
-the agent runs unprivileged, restarts it, and verifies policy revocation.
+and enables the service unit with temporary paths and an isolated account,
+checks that the agent runs unprivileged, confirms replay state survives restart
+and atomic binary replacement, verifies policy revocation, then disables and
+removes the service and checks that the listener and temporary state are gone.
+This does not reboot the host; reboot persistence remains a target-system check.
 
 ## Update and revoke
 

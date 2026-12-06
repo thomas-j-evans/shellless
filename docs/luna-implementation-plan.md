@@ -40,7 +40,7 @@ Build on the existing systemd unit and foreground workflow. Provide documented i
 
 **Done when** service availability survives a reboot, an upgrade preserves enrollment and replay state, and removal leaves no running service or listener. Document how to retire trust when enrollment state is purged.
 
-**Status** Install, upgrade, recovery, disable, uninstall, and retention procedures are documented in [the Linux deployment guide](deploy-linux.md); the disposable Ubuntu systemd workflow is automated. The Bazzite service installation, reboot, upgrade, and removal run is not complete because the workstation has not been available to this agent. Resume with the workstation owner and record the observed service, listener, and retained state after each step.
+**Status** Install, upgrade, recovery, disable, uninstall, and retention procedures are documented in [the Linux deployment guide](deploy-linux.md). The disposable Ubuntu systemd workflow automates enable, restart/replay recovery, atomic binary replacement, revocation, disable, and service/listener/state removal checks; a real reboot is not exercised by CI. The Bazzite service installation, reboot, upgrade, and removal run is not complete because the workstation has not been available to this agent. Resume with the workstation owner and record the observed service, listener, and retained state after each step.
 
 ## 6. Add independent auditing and operator workflows
 
