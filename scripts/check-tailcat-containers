@@ -1,0 +1,153 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo=$(cd "$(dirname "$0")/.." && pwd)
+script_dir=$(cd "$(dirname "$0")" && pwd)
+if [ "$#" -ne 2 ] || [ ! -x "$1" ] || [ ! -x "$2" ]; then
+    echo "usage: scripts/check-tailcat-containers CLIENT_BINARY AGENT_BINARY" >&2
+    exit 2
+fi
+client_binary=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+agent_binary=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
+work=$(mktemp -d "${TMPDIR:-/tmp}/shellless-tailcat-e2e.XXXXXX")
+suffix=${work##*.}
+direct_net="shellless-tc-direct-$suffix"
+relay_agent_net="shellless-tc-agent-$suffix"
+relay_client_net="shellless-tc-client-$suffix"
+direct_agent="shellless-tc-agent-direct-$suffix"
+direct_client="shellless-tc-client-direct-$suffix"
+relay_agent="shellless-tc-agent-relay-$suffix"
+relay_client="shellless-tc-client-relay-$suffix"
+image="shellless-tailcat-test:$suffix"
+cleanup() {
+    docker rm -f "$direct_agent" "$direct_client" "$relay_agent" "$relay_client" >/dev/null 2>&1 || true
+    docker network rm "$direct_net" "$relay_agent_net" "$relay_client_net" >/dev/null 2>&1 || true
+    docker image rm "$image" >/dev/null 2>&1 || true
+    rm -rf "$work"
+}
+trap cleanup EXIT INT TERM
+mkdir -p "$work/bin" "$work/fixture"
+cp "$client_binary" "$work/bin/shellless"
+cp "$agent_binary" "$work/bin/shellless-agent"
+GOTOOLCHAIN=auto go build -mod=readonly -trimpath -o "$work/bin/tailcat-path-probe" \
+    "$repo/internal/transport/testdata/tailcat-path-probe/main.go"
+chmod 0755 "$work/bin/"*
+docker build -t "$image" "$script_dir/tailcat-container-test" >/dev/null
+"$script_dir/check-fixtures" "$work/fixture"
+"$work/bin/shellless" policy-sign -policy "$work/fixture/policy.json" \
+    -key "$work/fixture/policy-authority" > "$work/fixture/policy.signed.json"
+"$work/bin/shellless-agent" -init-keys "$work/fixture/agent-identity"
+"$work/bin/shellless-agent" -init-state -state "$work/fixture/state.db" \
+    -policy "$work/fixture/policy.signed.json" \
+    -policy-authority-key "$work/fixture/policy-authority.pub" \
+    -receipt-key "$work/fixture/agent-identity/receipt-key"
+
+docker network create "$direct_net" >/dev/null
+docker network create "$relay_agent_net" >/dev/null
+docker network create "$relay_client_net" >/dev/null
+start_agent() {
+    name=$1
+    network=$2
+    address_file=$3
+    mode=$4
+    args=(/work/bin/shellless-agent -transport tailcat -listen 0.0.0.0:2222
+        -tailcat-address-file "$address_file" -state /work/fixture/state.db
+        -policy /work/fixture/policy.signed.json
+        -policy-authority-key /work/fixture/policy-authority.pub
+        -receipt-key /work/fixture/agent-identity/receipt-key
+        -host-key /work/fixture/agent-identity/host-key)
+    if [ "$mode" = enroll ]; then
+        args+=(-enrollment-listen 0.0.0.0:2223 -enable-enrollment
+            -endpoint-id local -enrollment-info-file /work/fixture/enrollment-info.json)
+    fi
+    if [ "$mode" = relay ]; then
+        docker run -d --cap-add NET_ADMIN --name "$name" --network "$network" --network-alias agent \
+            -v "$work:/work" "$image" "${args[@]}" >/dev/null
+    else
+        docker run -d --name "$name" --network "$network" --network-alias agent -v "$work:/work" \
+            "$image" "${args[@]}" >/dev/null
+    fi
+}
+wait_file() {
+    file=$1
+    name=$2
+    for _ in $(seq 1 90); do
+        if [ -s "$file" ]; then return 0; fi
+        if ! docker inspect -f '{{.State.Running}}' "$name" 2>/dev/null | grep -qx true; then
+            echo "Tailcat agent container stopped before creating its address file" >&2
+            return 1
+        fi
+        sleep 1
+    done
+    echo "Timed out waiting for Tailcat address file" >&2
+    return 1
+}
+
+start_agent "$direct_agent" "$direct_net" /work/fixture/tailcat-direct.address enroll
+wait_file "$work/fixture/tailcat-direct.address" "$direct_agent"
+direct_address=$(docker exec "$direct_agent" cat /work/fixture/tailcat-direct.address)
+direct_path=$(docker run --rm --network "$direct_net" -v "$work:/work:ro" "$image" \
+    /work/bin/tailcat-path-probe "$direct_address" 2222 direct)
+[ "$direct_path" = direct ] || { echo "shared-bridge path reported: $direct_path" >&2; exit 1; }
+
+docker run -d --user "$(id -u):$(id -g)" --name "$direct_client" --network "$direct_net" -v "$work:/work" \
+    "$image" sleep infinity >/dev/null
+invitation=$(docker exec "$direct_agent" cat /work/fixture/enrollment-info.json | \
+    /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin)["invitation"])')
+docker exec "$direct_client" /work/bin/shellless enroll \
+    -invitation "$invitation" -tailcat-address "$direct_address" \
+    -enrollment-address agent:2223 -address agent:2222 \
+    -output-dir /work/fixture/client-bundle >/dev/null
+
+docker exec "$direct_client" /work/bin/shellless propose \
+    -policy /work/fixture/policy.signed.json \
+    -policy-authority-key /work/fixture/policy-authority.pub \
+    -key /work/fixture/operator -operator alice uptime > "$work/fixture/proposal.json"
+docker exec "$direct_client" /work/bin/shellless inspect \
+    -policy /work/fixture/policy.signed.json \
+    -policy-authority-key /work/fixture/policy-authority.pub \
+    /work/fixture/proposal.json > "$work/fixture/inspection.json"
+digest=$(/usr/bin/python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["digest"])' \
+    "$work/fixture/inspection.json")
+docker exec "$direct_client" /work/bin/shellless approve \
+    -policy /work/fixture/policy.signed.json \
+    -policy-authority-key /work/fixture/policy-authority.pub \
+    -key /work/fixture/approver -approver bob -digest "$digest" \
+    /work/fixture/proposal.json > "$work/fixture/approval.json"
+docker exec "$direct_client" /work/bin/shellless submit \
+    -tailcat-address "$direct_address" -identity /work/fixture/client-bundle/client-key \
+    -known-hosts /work/fixture/client-bundle/known_hosts \
+    -receipt-key /work/fixture/client-bundle/receipt-key.pub \
+    -address agent:2222 /work/fixture/proposal.json /work/fixture/approval.json \
+    > "$work/fixture/direct-result.json"
+/usr/bin/python3 - "$work/fixture/direct-result.json" <<'PY'
+import json, sys
+assert json.load(open(sys.argv[1]))["response"]["result"]["receipt"]["body"]["outcome"] == "completed"
+PY
+
+docker stop "$direct_agent" >/dev/null
+docker rm "$direct_agent" >/dev/null
+start_agent "$relay_agent" "$relay_agent_net" /work/fixture/tailcat-relay.address relay
+wait_file "$work/fixture/tailcat-relay.address" "$relay_agent"
+relay_address=$(docker exec "$relay_agent" cat /work/fixture/tailcat-relay.address)
+docker run -d --cap-add NET_ADMIN --name "$relay_client" --network "$relay_client_net" -v "$work:/work" \
+    "$image" sleep infinity >/dev/null
+for container in "$relay_agent" "$relay_client"; do
+    docker exec "$container" iptables -w -A OUTPUT -p udp --dport 53 -j ACCEPT
+    docker exec "$container" iptables -w -A OUTPUT -p udp --dport 3478 -j ACCEPT
+    docker exec "$container" iptables -w -A OUTPUT -p udp -j DROP
+    docker exec "$container" iptables -w -A INPUT -p udp --sport 53 -j ACCEPT
+    docker exec "$container" iptables -w -A INPUT -p udp --sport 3478 -j ACCEPT
+    docker exec "$container" iptables -w -A INPUT -p udp -j DROP
+done
+relay_path=$(docker exec "$relay_client" /work/bin/tailcat-path-probe "$relay_address" 2222 relay)
+[ "$relay_path" = derp ] || { echo "isolated-network path reported: $relay_path" >&2; exit 1; }
+docker exec "$relay_client" /work/bin/shellless submit \
+    -tailcat-address "$relay_address" -identity /work/fixture/client-bundle/client-key \
+    -known-hosts /work/fixture/client-bundle/known_hosts \
+    -receipt-key /work/fixture/client-bundle/receipt-key.pub \
+    -address agent:2222 /work/fixture/proposal.json /work/fixture/approval.json \
+    > "$work/fixture/relay-result.json"
+cmp "$work/fixture/direct-result.json" "$work/fixture/relay-result.json"
+
+printf 'Tailcat container test passed: enrollment and SSH; shared-bridge path=%s; UDP-blocked path=%s; replay response preserved across routes.\n' "$direct_path" "$relay_path"

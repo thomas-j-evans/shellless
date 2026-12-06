@@ -12,9 +12,11 @@ never silently reset replay protection, trust bindings, or enrollment.
 ## 1. Embed Tailcat transport
 
 Transport implementation is in progress on the Luna branch. The client and agent now
-embed pinned Tailcat, and a local SSH probe passes over Tailcat. Cross-machine,
-private-overlay, and relay-fallback checks remain outstanding. See the
-[implementation plan](luna-implementation-plan.md) for acceptance evidence.
+embed pinned Tailcat, and enrollment plus SSH pass in separate containers on a
+shared-bridge direct route and on isolated networks forced through DERP. The
+test verifies the same replay response across routes and suppresses Tailcat
+route logging. Cross-machine and private-overlay checks remain outstanding.
+See the [implementation plan](luna-implementation-plan.md) for acceptance evidence.
 
 - Embed Tailcat in both the client and agent so users do not need a separate
   Tailcat installation.
@@ -216,7 +218,7 @@ state.
 
 | Gap | Dependency | Reopen when |
 | --- | --- | --- |
-| Tailcat on separate machines, private overlay, and relay fallback | Two clean machines and networks that exercise direct and relayed paths | Both machines run only the Shellless binaries; endpoint authentication succeeds on direct TCP, private overlay, and relay fallback, with exposure and address behavior recorded. |
+| Tailcat on separate machines and private overlay | Two clean machines and networks that exercise direct and relayed paths | Both machines run only the Shellless binaries; endpoint authentication succeeds on direct TCP, private overlay, and relay fallback, with exposure and address behavior recorded. The same-host container test covers shared-bridge direct and forced DERP paths but does not satisfy this acceptance. |
 | Bazzite update diagnostic and target confinement | Exact update error, workstation access, and a reviewed read-only evidence candidate | The error is captured; the smallest diagnostic is policy-bound; target-side execution proves it cannot write, access the network, elevate, or spawn subprocesses. |
 | Bazzite service install, reboot, upgrade, recovery, and removal | Test-workstation owner and a maintenance window | The owner authorizes the run and observed service, listener, identity, policy, replay state, and cleanup results are recorded at each stage. |
 | Host-key rotation and lost-key recovery rehearsal | Access to the enrolled test endpoint and an independent trusted channel | A staged overlap, client update, old-key retirement, and recovery from a lost client or host key are completed without accepting an untrusted replacement. |

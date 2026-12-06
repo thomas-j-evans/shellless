@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
+	"log"
 	"net"
 	"strconv"
 	"testing"
@@ -16,6 +17,11 @@ import (
 )
 
 func TestTailcatSSHProbe(t *testing.T) {
+	previousLogWriter := log.Writer()
+	var tailcatLogs bytes.Buffer
+	log.SetOutput(&tailcatLogs)
+	defer log.SetOutput(previousLogWriter)
+
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 
@@ -126,6 +132,9 @@ func TestTailcatSSHProbe(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
+	}
+	if tailcatLogs.Len() != 0 {
+		t.Fatalf("Tailcat transport emitted %d bytes of verbose networking logs", tailcatLogs.Len())
 	}
 }
 

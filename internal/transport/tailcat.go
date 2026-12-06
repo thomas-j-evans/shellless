@@ -32,7 +32,7 @@ func ListenTailcatPorts(ctx context.Context, ports ...uint16) ([]net.Listener, s
 			return nil, "", fmt.Errorf("Tailcat port must be nonzero")
 		}
 	}
-	server := &tailcat.Server{}
+	server := &tailcat.Server{Logf: discardTailcatLog}
 	listeners := make([]net.Listener, 0, len(ports))
 	owner := &tailcatOwner{server: server}
 	for _, port := range ports {
@@ -49,6 +49,7 @@ func ListenTailcatPorts(ctx context.Context, ports ...uint16) ([]net.Listener, s
 // DialTailcat opens a TCP connection to a port on a Tailcat server.
 func DialTailcat(ctx context.Context, address string, port uint16) (net.Conn, error) {
 	client := tailcat.NewClient(tailcat.Addr(address))
+	client.Logf = discardTailcatLog
 	conn, err := client.DialTCPPort(ctx, port)
 	if err != nil {
 		_ = client.Close()
@@ -56,6 +57,8 @@ func DialTailcat(ctx context.Context, address string, port uint16) (net.Conn, er
 	}
 	return &tailcatConn{Conn: conn, client: client}, nil
 }
+
+func discardTailcatLog(string, ...any) {}
 
 type tailcatListener struct {
 	net.Listener

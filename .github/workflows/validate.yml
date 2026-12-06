@@ -78,6 +78,10 @@ jobs:
             "$work/release/shellless-agent-linux-$ARCH" "$work/allowed"
           scripts/check-systemd-linux "$work/release/shellless-linux-$ARCH" \
             "$work/release/shellless-agent-linux-$ARCH"
+          if [ "$ARCH" = amd64 ]; then
+            scripts/check-tailcat-containers "$work/release/shellless-linux-$ARCH" \
+              "$work/release/shellless-agent-linux-$ARCH"
+          fi
           tee -a "$GITHUB_STEP_SUMMARY" < "$work/release/manifest.txt"
           cp "$work/allowed" "$work/release/test-allowed-signers"
           tar -czf "$RUNNER_TEMP/shellless-test-candidate-linux-$ARCH.tar.gz" -C "$work/release" .

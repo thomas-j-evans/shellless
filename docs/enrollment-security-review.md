@@ -65,7 +65,12 @@ replay test, in [validation run 47610335016](https://github.com/thomas-j-evans/s
 CI now fuzzes each target for one minute on native AMD64. [Validation run
 47610803489](https://github.com/thomas-j-evans/shellless/actions/runs/47610803489)
 completed all three campaigns: 289,818 invitation cases, 531,448 frame cases,
-and 509,342 payload cases. Longer-duration fuzzing remains unperformed.
+and 509,342 payload cases. On 2026-12-06, local AMD64 campaigns then ran each
+target for five minutes with four workers using Go 1.27.4. They completed
+507,699 invitation cases, 498,806 frame cases, and 527,135 payload cases,
+with no crashes or failing inputs. This closes the planned longer-duration
+fuzz run; it does not replace independent protocol review or establish that
+the fuzz corpus covers all protocol invariants.
 
 The Cure53 2021 review and the `flynn/noise` advisory document issues in older
 library versions. The pinned v1.1.0 source contains fixes for those reported
