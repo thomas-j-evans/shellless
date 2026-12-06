@@ -46,10 +46,9 @@ network behavior.
 ## State, freshness, and rollback
 
 Agent SQLite state binds the endpoint realm, target, policy epoch, digest, and
-policy-authority fingerprint.
-It reserves proposal IDs before execution. A stored result may be replayed to
-the same valid request. A reservation without a result is indeterminate and
-must not be re-executed. Restoring stale state can permit replay, so backup and
+policy-authority fingerprint. It reserves proposal IDs before execution. A
+stored result may be replayed to the same valid request. A reservation without
+a result is indeterminate and must not be re-executed. Restoring stale state can permit replay, so backup and
 recovery must preserve the current database or require fresh endpoint identity
 and keys.
 
