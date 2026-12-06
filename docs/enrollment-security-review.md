@@ -61,8 +61,11 @@ these tests with the race detector on native Linux
 AMD64 and ARM64. Fuzz targets cover invitation token canonicality, bounded
 frame parsing, and canonical JSON payload decoding. The standard CI test run
 executes their seed corpus, including the parser regression and lost-response
-replay test, in [validation run 47610335016](https://github.com/thomas-j-evans/shellless/actions/runs/47610335016);
-a sustained fuzz campaign has not yet been completed.
+replay test, in [validation run 47610335016](https://github.com/thomas-j-evans/shellless/actions/runs/47610335016).
+CI now fuzzes each target for one minute on native AMD64. [Validation run
+47610803489](https://github.com/thomas-j-evans/shellless/actions/runs/47610803489)
+completed all three campaigns: 289,818 invitation cases, 531,448 frame cases,
+and 509,342 payload cases. Longer-duration fuzzing remains unperformed.
 
 The Cure53 2021 review and the `flynn/noise` advisory document issues in older
 library versions. The pinned v1.1.0 source contains fixes for those reported
