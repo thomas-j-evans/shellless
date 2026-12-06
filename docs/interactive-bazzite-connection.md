@@ -9,6 +9,12 @@ The first connection only probes SSH authentication. The current agent can
 serve that probe without endpoint policy files, but it will not run a diagnostic
 until policy and receipt keys are provisioned.
 
+The static client-key exchange below is only for this temporary transport
+probe; it does not exercise the current one-time enrollment flow. For a fresh
+enrolled client identity, follow [Pair a client with a one-time invitation in
+the README](../README.md#pair-a-client-with-a-one-time-invitation). Treat this
+probe setup as disposable and remove its key files when finished.
+
 ## 1. Generate the client key in the Codespace
 
 The client private key stays in the Codespace. Shellless currently cannot read
