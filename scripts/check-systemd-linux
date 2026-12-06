@@ -206,13 +206,17 @@ sudo -n install -m 0640 -o root -g "$account" "$work/revoked.signed.json" "$enro
 sudo -n mv "$enrollment/new-policy.json" "$enrollment/policy.json"
 sudo -n systemctl restart "$unit.service"
 read_address
-if "$client" receipt -identity "$work/client" -address "$address" -known-hosts "$work/known_hosts" \
-    -receipt-key "$work/receipt.pub" -key "$work/operator" "$work/proposal.json" > "$work/revoked.log" 2>&1; then
+if "$client" receipt -identity "$work/client-enrolled/client-key" -address "$address" \
+    -known-hosts "$work/client-enrolled/known_hosts" \
+    -receipt-key "$work/client-enrolled/receipt-key.pub" \
+    -key "$work/operator" "$work/proposal.json" > "$work/revoked.log" 2>&1; then
     echo "service accepted a revoked operator" >&2
     exit 1
+else
+    receipt_status=$?
 fi
 if ! grep -q 'receipt lookup denied' "$work/revoked.log"; then
-    echo "revoked operator lookup failed for an unexpected reason:" >&2
+    echo "revoked operator lookup failed with exit $receipt_status for an unexpected reason:" >&2
     cat "$work/revoked.log" >&2
     exit 1
 fi
