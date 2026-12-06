@@ -38,6 +38,18 @@ decisions with independently enrolled Ed25519 keys.
   signature challenge. Preserve current state during backup and restore, or
   re-enroll under a fresh identity when recovery cannot establish freshness.
 
+## Receipt auditing
+
+The signed v1 receipt format stays unchanged. An audited v2 SSH response also
+contains a receipt-key-signed link to the receipt digest, endpoint, sequence,
+and prior link digest. Both are committed with the request result in the same
+SQLite transaction. The agent exports the links and receipts as an audit
+bundle. Operators retain a signed link checkpoint outside the endpoint and
+use `shellless audit-verify` to detect gaps against that checkpoint. This
+detects rollback or truncation at or before the retained checkpoint; it cannot
+detect events omitted after the latest independently retained checkpoint.
+Legacy receipts created before audit links are not retroactively chained.
+
 ## Execution profiles
 
 The built-in uptime operation reads a fixed procfs path in the agent process.

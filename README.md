@@ -3,6 +3,9 @@
 Shellless is a Go client and standalone Linux agent for approved remote
 administration over SSH.
 
+Shellless is pre-v1 software. Protocol details and workflows may change before
+the first stable v1 release.
+
 The Linux agent supports policy-defined, approved read-only commands, a built-in
 uptime diagnostic, and an optional confined htop session. Requests use signed
 approvals, durable replay protection, and verified receipts.
@@ -173,9 +176,9 @@ and a dedicated Ed25519 receipt key.
   -receipt-key receipt-key.pub proposal.json approval.json
 ```
 
-The client verifies the signed receipt and its output hashes before printing
-the response as JSON. Repeating the same submission while its proposal and
-policy are still valid returns the stored receipt.
+The client verifies the signed receipt, its output hashes, and the signed audit
+link before printing the response as JSON. Repeating the same submission while
+its proposal and policy are still valid returns the stored receipt and link.
 To retrieve a receipt after the proposal expires, use the original proposal
 and its operator signing key. The key must still be enrolled in the current
 endpoint policy. The lookup verifies a fresh proof of possession and cannot
@@ -186,7 +189,13 @@ reserve or execute an operation.
   -receipt-key receipt-key.pub -key operator-key proposal.json
 ```
 
-For a monitor session, lookup returns the signed receipt only.
+See the [audit guide](docs/auditing.md) to retain signed checkpoints outside
+the endpoint and verify exported receipt chains. A result's link can be saved
+as a checkpoint with `shellless audit-checkpoint`; the agent exports its ledger
+with `shellless-agent -state state.db -export-audit audit-bundle.json`.
+
+For a monitor session, lookup returns the signed receipt and audit link without
+replaying terminal output.
 If the agent reserved the request and stopped before recording its outcome,
 the same request cannot run again. Keep the current database with the enrolled
 agent. Restoring stale state can discard replay and policy history.

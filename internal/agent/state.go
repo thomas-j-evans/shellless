@@ -2,14 +2,17 @@ package agent
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
 	"time"
 
+	"github.com/thomas-j-evans/shellless/internal/protocol"
 	_ "modernc.org/sqlite"
 )
 
@@ -56,6 +59,11 @@ func prepare(db *sql.DB, initialize bool) error {
 			);
 			CREATE TABLE enrolled_clients (
 				public_key BLOB PRIMARY KEY, enrolled_at INTEGER NOT NULL
+			);
+			CREATE TABLE audit_receipts (
+				sequence INTEGER PRIMARY KEY, digest BLOB NOT NULL UNIQUE,
+				previous BLOB NOT NULL, receipt_digest BLOB NOT NULL UNIQUE,
+				receipt BLOB NOT NULL, link BLOB NOT NULL
 			);`)
 		return err
 	}
@@ -74,6 +82,10 @@ func prepare(db *sql.DB, initialize bool) error {
 		expires_at INTEGER NOT NULL, consumed INTEGER NOT NULL DEFAULT 0
 	); CREATE TABLE IF NOT EXISTS enrolled_clients (
 		public_key BLOB PRIMARY KEY, enrolled_at INTEGER NOT NULL
+	); CREATE TABLE IF NOT EXISTS audit_receipts (
+		sequence INTEGER PRIMARY KEY, digest BLOB NOT NULL UNIQUE,
+		previous BLOB NOT NULL, receipt_digest BLOB NOT NULL UNIQUE,
+		receipt BLOB NOT NULL, link BLOB NOT NULL
 	);`)
 	return err
 }
@@ -126,20 +138,135 @@ func (s *State) reserve(id string, digest [32]byte, epoch, policyDigest string) 
 	return false, receipt, nil
 }
 
-func (s *State) finish(id string, digest [32]byte, receipt []byte) error {
-	result, err := s.db.Exec("UPDATE requests SET result=? WHERE id=? AND digest=? AND result IS NULL",
-		receipt, id, digest[:])
+func (s *State) nextAuditSequence() (uint64, []byte, error) {
+	var sequence int64
+	var previous []byte
+	err := s.db.QueryRow("SELECT sequence, digest FROM audit_receipts ORDER BY sequence DESC LIMIT 1").Scan(&sequence, &previous)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 1, nil, nil
+	}
+	if err != nil || sequence < 1 {
+		return 0, nil, errors.New("audit ledger is unavailable")
+	}
+	if sequence == int64(^uint64(0)>>1) {
+		return 0, nil, errors.New("audit sequence is exhausted")
+	}
+	return uint64(sequence + 1), append([]byte(nil), previous...), nil
+}
+
+func (s *State) finishAudit(id string, proposalDigest [32]byte, result []byte, receipt protocol.Signed[protocol.Receipt], link protocol.Signed[protocol.AuditLink]) error {
+	sequence := link.Body.Sequence
+	previous := link.Body.Previous
+	if sequence == 0 || sequence > uint64(^uint64(0)>>1) || link.Body.Version != 2 ||
+		(sequence == 1 && len(previous) != 0) || (sequence > 1 && len(previous) != sha256.Size) {
+		return errors.New("invalid receipt audit sequence")
+	}
+	receiptDigest, err := protocol.Digest(receipt)
 	if err != nil {
 		return err
 	}
-	count, err := result.RowsAffected()
+	if link.Body.Receipt != receiptDigest || link.Body.Realm != receipt.Body.Realm ||
+		link.Body.Target != receipt.Body.Target {
+		return errors.New("audit link does not match its receipt")
+	}
+	digest, err := protocol.Digest(link)
 	if err != nil {
 		return err
 	}
-	if count != 1 {
-		return errors.New("could not finalize reservation")
+	encodedReceipt, err := json.Marshal(receipt)
+	if err != nil {
+		return err
 	}
-	return nil
+	var storedResult protocol.Result
+	if err := json.Unmarshal(result, &storedResult); err != nil {
+		return errors.New("request result is invalid")
+	}
+	storedDigest, err := protocol.Digest(storedResult.Receipt)
+	if err != nil || storedDigest != receiptDigest {
+		return errors.New("request result does not contain the committed receipt")
+	}
+	encodedLink, err := json.Marshal(link)
+	if err != nil {
+		return err
+	}
+	storedPrevious := previous
+	if storedPrevious == nil {
+		storedPrevious = []byte{}
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var current int64
+	var head []byte
+	err = tx.QueryRow("SELECT sequence, digest FROM audit_receipts ORDER BY sequence DESC LIMIT 1").Scan(&current, &head)
+	if errors.Is(err, sql.ErrNoRows) {
+		current, head, err = 0, nil, nil
+	}
+	if err != nil || sequence != uint64(current+1) || !bytes.Equal(previous, head) {
+		return errors.New("audit ledger changed before receipt commit")
+	}
+	if _, err := tx.Exec("INSERT INTO audit_receipts(sequence,digest,previous,receipt_digest,receipt,link) VALUES(?,?,?,?,?,?)",
+		sequence, digest[:], storedPrevious, receiptDigest[:], encodedReceipt, encodedLink); err != nil {
+		return err
+	}
+	updated, err := tx.Exec("UPDATE requests SET result=? WHERE id=? AND digest=? AND result IS NULL", result, id, proposalDigest[:])
+	if err != nil {
+		return err
+	}
+	count, err := updated.RowsAffected()
+	if err != nil || count != 1 {
+		return errors.New("could not finalize request with audit receipt")
+	}
+	return tx.Commit()
+}
+
+func (s *State) AuditBundle() (protocol.AuditBundle, error) {
+	rows, err := s.db.Query("SELECT receipt,link FROM audit_receipts ORDER BY sequence")
+	if err != nil {
+		return protocol.AuditBundle{}, err
+	}
+	defer rows.Close()
+	bundle := protocol.AuditBundle{Version: protocol.AuditBundleVersion}
+	for rows.Next() {
+		var encodedReceipt, encodedLink []byte
+		if err := rows.Scan(&encodedReceipt, &encodedLink); err != nil {
+			return protocol.AuditBundle{}, err
+		}
+		var entry protocol.AuditEntry
+		if err := json.Unmarshal(encodedReceipt, &entry.Receipt); err != nil {
+			return protocol.AuditBundle{}, errors.New("audit ledger contains an invalid receipt")
+		}
+		if err := json.Unmarshal(encodedLink, &entry.Link); err != nil {
+			return protocol.AuditBundle{}, errors.New("audit ledger contains an invalid link")
+		}
+		bundle.Entries = append(bundle.Entries, entry)
+	}
+	if err := rows.Err(); err != nil {
+		return protocol.AuditBundle{}, err
+	}
+	if len(bundle.Entries) > 0 {
+		checkpoint := bundle.Entries[len(bundle.Entries)-1].Link
+		bundle.Checkpoint = &checkpoint
+	}
+	return bundle, nil
+}
+
+func (s *State) AuditLinkForReceipt(receipt protocol.Signed[protocol.Receipt]) (*protocol.Signed[protocol.AuditLink], error) {
+	digest, err := protocol.Digest(receipt)
+	if err != nil {
+		return nil, err
+	}
+	var encoded []byte
+	if err := s.db.QueryRow("SELECT link FROM audit_receipts WHERE receipt_digest=?", digest[:]).Scan(&encoded); err != nil {
+		return nil, err
+	}
+	var link protocol.Signed[protocol.AuditLink]
+	if err := json.Unmarshal(encoded, &link); err != nil {
+		return nil, errors.New("audit ledger contains an invalid link")
+	}
+	return &link, nil
 }
 
 // CreateInvitation stores only the SHA-256 identifier of a uniformly random

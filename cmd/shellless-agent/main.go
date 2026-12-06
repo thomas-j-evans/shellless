@@ -37,6 +37,7 @@ func main() {
 	initKeysDir := flag.String("init-keys", "", "create a new agent identity directory containing host and receipt keys, then exit")
 	listClients := flag.Bool("list-enrolled-clients", false, "list enrolled SSH client fingerprints and exit")
 	revokeClient := flag.String("revoke-client-fingerprint", "", "revoke one enrolled client by its SHA256 fingerprint and exit")
+	exportAudit := flag.String("export-audit", "", "export the signed receipt chain to a new private file, or - for stdout")
 	monitorEnabled := flag.Bool("enable-monitor", false, "enable the confined Linux htop profile")
 	endpointID := flag.String("endpoint-id", "", "endpoint identity used for enrollment (defaults to policy target)")
 	enrollEnabled := flag.Bool("enable-enrollment", false, "create a one-time enrollment invitation and listen for pairing")
@@ -55,7 +56,7 @@ func main() {
 	if *initState && (*policyPath == "" || *receiptPath == "" || *statePath == "") {
 		log.Fatal("-init-state requires -policy, -receipt-key and -state")
 	}
-	var submit, monitor, lookup func(io.ReadWriter) error
+	var submit, monitor, lookup, auditedSubmit, auditedLookup, auditedMonitor func(io.ReadWriter) error
 	var policy authorization.Policy
 	var state *agent.State
 	var receiptPrivate ed25519.PrivateKey
@@ -78,9 +79,35 @@ func main() {
 		}
 		defer state.Close()
 	}
-	if *listClients || *revokeClient != "" {
-		if state == nil || (*listClients && *revokeClient != "") || flag.NArg() != 0 {
-			log.Fatal("client key administration requires -state and exactly one action")
+	if *listClients || *revokeClient != "" || *exportAudit != "" {
+		actions := 0
+		for _, selected := range []bool{*listClients, *revokeClient != "", *exportAudit != ""} {
+			if selected {
+				actions++
+			}
+		}
+		if state == nil || actions != 1 || flag.NArg() != 0 {
+			log.Fatal("state administration requires -state and exactly one action")
+		}
+		if *exportAudit != "" {
+			bundle, err := state.AuditBundle()
+			if err != nil {
+				log.Fatal(err)
+			}
+			output := os.Stdout
+			if *exportAudit != "-" {
+				output, err = os.OpenFile(*exportAudit, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+				if err != nil {
+					log.Fatal(err)
+				}
+				defer output.Close()
+			}
+			encoder := json.NewEncoder(output)
+			encoder.SetIndent("", "  ")
+			if err := encoder.Encode(bundle); err != nil {
+				log.Fatal(err)
+			}
+			return
 		}
 		keys, err := state.EnrolledClientKeys()
 		if err != nil {
@@ -135,9 +162,12 @@ func main() {
 			return
 		}
 		submit = handler.Serve
+		auditedSubmit = handler.ServeAudited
 		lookup = handler.ServeLookup
+		auditedLookup = handler.ServeLookupAudited
 		if *monitorEnabled {
 			monitor = handler.ServeMonitor
+			auditedMonitor = handler.ServeMonitorAudited
 		}
 	}
 	if err := enableEnrollmentCheck(*enrollEnabled, state, *endpointID, *enrollInfoFile, *receiptPath); err != nil {
@@ -266,7 +296,7 @@ func main() {
 		case slots <- struct{}{}:
 			go func() {
 				defer func() { <-slots }()
-				if err := transport.Serve(conn, config, submit, monitor, lookup); err != nil {
+				if err := transport.Serve(conn, config, submit, monitor, lookup, auditedSubmit, auditedLookup, auditedMonitor); err != nil {
 					log.Printf("connection from %s: %v", conn.RemoteAddr(), err)
 				}
 			}()

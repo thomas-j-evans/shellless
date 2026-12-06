@@ -26,6 +26,10 @@ func main() {
 			err = enroll(os.Args[2:])
 		case "inspect":
 			err = inspect(os.Args[2:])
+		case "audit-checkpoint":
+			err = auditCheckpoint(os.Args[2:])
+		case "audit-verify":
+			err = auditVerify(os.Args[2:])
 		case protocol.Approve, protocol.Reject:
 			err = decide(os.Args[1], os.Args[2:])
 		default:

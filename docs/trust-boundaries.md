@@ -60,14 +60,15 @@ without silently reinterpreting v1 policy files.
 
 ## Protocol compatibility
 
-The v1 client and agent use SSH subsystem names for probe, submission, monitor,
-and receipt lookup. Unknown subsystems and native shell, exec, forwarding, and
-X11 requests are rejected. Operation artifacts are signed JSON structures.
-Changes to signed fields, canonical encoding, policy semantics, receipt meaning,
-or subsystem framing require a protocol version change or a compatibility
-design. Existing v1 proposal, decision, receipt, and SQLite state formats must
-remain readable until a documented migration or explicit re-enrollment path is
-provided.
+The current client and agent use versioned SSH subsystem names. The v1
+subsystems preserve the original request and response shapes; audited v2
+subsystems carry signed chain links separately. Unknown subsystems and native
+shell, exec, forwarding, and X11 requests are rejected. Operation artifacts
+are signed JSON structures. The product itself is pre-v1: wire formats,
+policies, and state may change before its first stable v1 release. Incompatible
+changes still require an explicit protocol version or documented migration,
+and no migration may weaken replay protection. After product v1, compatibility
+will follow the support policy set for that release.
 
 No migration may weaken replay protection. If an old state cannot be migrated
 with its request reservations and policy binding intact, the agent must refuse

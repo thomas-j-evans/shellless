@@ -45,7 +45,7 @@ func openMonitor(args []string) error {
 	if err != nil {
 		return err
 	}
-	stream, err := transport.OpenStream(conn, config, options.address, transport.MonitorSubsystem)
+	stream, err := transport.OpenStream(conn, config, options.address, transport.AuditedMonitorSubsystem)
 	if err != nil {
 		return err
 	}
@@ -87,7 +87,7 @@ func openMonitor(args []string) error {
 	output := sha256.New()
 	total := 0
 	for {
-		var event protocol.MonitorEvent
+		var event protocol.AuditedMonitorEvent
 		if err := protocol.ReadFrame(stream, &event); err != nil {
 			return err
 		}
@@ -97,6 +97,9 @@ func openMonitor(args []string) error {
 		if event.Receipt != nil {
 			if err := in.verifyReceipt(*event.Receipt, receiptKey); err != nil {
 				return err
+			}
+			if event.AuditLink == nil || verifyAuditLink(*event.AuditLink, *event.Receipt, receiptKey) != nil {
+				return errors.New("monitor receipt has no valid audit link")
 			}
 			var hash [32]byte
 			copy(hash[:], output.Sum(nil))
@@ -108,7 +111,10 @@ func openMonitor(args []string) error {
 			if err := term.Restore(t, old); err != nil {
 				return err
 			}
-			return json.NewEncoder(os.Stderr).Encode(event.Receipt)
+			return json.NewEncoder(os.Stderr).Encode(protocol.AuditedResponse{
+				Response:  protocol.Response{Result: &protocol.Result{Receipt: *event.Receipt}},
+				AuditLink: event.AuditLink,
+			})
 		}
 		if len(event.Data) == 0 || len(event.Data) > 4096 || total+len(event.Data) > protocol.MonitorOutputLimit {
 			return errors.New("invalid monitor output frame")

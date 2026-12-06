@@ -56,7 +56,7 @@ func Digest[T artifact](signed Signed[T]) ([32]byte, error) {
 }
 
 type artifact interface {
-	Proposal | Decision | Receipt | Lookup
+	Proposal | Decision | Receipt | Lookup | AuditLink
 	kind() string
 }
 

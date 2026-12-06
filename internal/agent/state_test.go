@@ -2,14 +2,19 @@ package agent
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/thomas-j-evans/shellless/internal/protocol"
 )
 
 func TestReservationSurvivesRestart(t *testing.T) {
@@ -43,8 +48,27 @@ func TestReservationSurvivesRestart(t *testing.T) {
 	if first, _, err := state.reserve("interrupted", digest, epoch, policy); err != nil || !first {
 		t.Fatalf("failed to reserve interrupted request: %v", err)
 	}
-	receipt := []byte("saved result")
-	if err := state.finish("request", digest, receipt); err != nil {
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := (protocol.Receipt{Version: protocol.Version, Realm: "realm", Target: "endpoint", Outcome: "completed"}).Sign(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiptDigest, err := protocol.Digest(receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, err := (protocol.AuditLink{Version: 2, Realm: "realm", Target: "endpoint", Receipt: receiptDigest, Sequence: 1}).Sign(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := json.Marshal(protocol.Result{Receipt: receipt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := state.finishAudit("request", digest, result, receipt, link); err != nil {
 		t.Fatal(err)
 	}
 	if err := state.Close(); err != nil {
@@ -55,8 +79,8 @@ func TestReservationSurvivesRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer state.Close()
-	if first, result, err := state.reserve("request", digest, epoch, policy); err != nil || first || !bytes.Equal(result, receipt) {
-		t.Fatalf("expected stored receipt, got first=%v result=%q err=%v", first, result, err)
+	if first, stored, err := state.reserve("request", digest, epoch, policy); err != nil || first || !bytes.Equal(stored, result) {
+		t.Fatalf("expected stored receipt, got first=%v result=%q err=%v", first, stored, err)
 	}
 	if first, result, err := state.reserve("interrupted", digest, epoch, policy); err != nil || first || result != nil {
 		t.Fatalf("expected indeterminate reservation, got first=%v result=%q err=%v", first, result, err)
@@ -72,6 +96,13 @@ func TestReservationSurvivesRestart(t *testing.T) {
 	}
 	if first, _, err := state.reserve("new", digest, epoch, policy); err == nil || first {
 		t.Fatal("obsolete policy reserved a new execution")
+	}
+	bundle, err := state.AuditBundle()
+	if err != nil || len(bundle.Entries) != 1 || bundle.Checkpoint == nil {
+		t.Fatalf("audit ledger did not survive restart: bundle=%+v err=%v", bundle, err)
+	}
+	if err := bundle.Entries[0].Receipt.Verify(pub); err != nil {
+		t.Fatalf("stored audit receipt signature invalid after restart: %v", err)
 	}
 }
 

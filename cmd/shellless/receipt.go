@@ -40,7 +40,7 @@ func receipt(args []string) error {
 	if err != nil {
 		return err
 	}
-	stream, err := transport.OpenStream(conn, config, options.address, transport.LookupSubsystem)
+	stream, err := transport.OpenStream(conn, config, options.address, transport.AuditedLookupSubsystem)
 	if err != nil {
 		return err
 	}
@@ -59,29 +59,32 @@ func receipt(args []string) error {
 	if err := protocol.WriteFrame(stream, protocol.LookupRequest{Proposal: proposal, Proof: proof}); err != nil {
 		return err
 	}
-	var response protocol.Response
-	if err := protocol.ReadFrame(stream, &response); err != nil {
+	var audited protocol.AuditedResponse
+	if err := protocol.ReadFrame(stream, &audited); err != nil {
 		return err
 	}
-	if response.Error != "" {
-		return errors.New(response.Error)
+	if audited.Response.Error != "" {
+		return errors.New(audited.Response.Error)
 	}
-	if response.Result == nil {
-		return errors.New("missing stored receipt")
+	if audited.Response.Result == nil || audited.AuditLink == nil {
+		return errors.New("missing stored receipt or audit link")
 	}
-	result := response.Result
+	result := audited.Response.Result
 	if err := verifyProposalReceipt(result.Receipt, receiptKey, proposal.Body, digest); err != nil {
+		return err
+	}
+	if err := verifyAuditLink(*audited.AuditLink, result.Receipt, receiptKey); err != nil {
 		return err
 	}
 	if proposal.Body.Operation == "htop" {
 		if len(result.Stdout) > 0 || len(result.Stderr) > 0 {
 			return errors.New("unexpected output in stored monitor receipt")
 		}
-		return json.NewEncoder(os.Stdout).Encode(result.Receipt)
+		return json.NewEncoder(os.Stdout).Encode(audited)
 	}
 	if result.Receipt.Body.Stdout != sha256.Sum256(result.Stdout) ||
 		result.Receipt.Body.Stderr != sha256.Sum256(result.Stderr) {
 		return errors.New("receipt does not match stored output")
 	}
-	return json.NewEncoder(os.Stdout).Encode(result)
+	return json.NewEncoder(os.Stdout).Encode(audited)
 }

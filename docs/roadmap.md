@@ -4,6 +4,10 @@ This roadmap captures the next product goals for Shellless. The test workstation
 workflow is temporary; packaging and enrollment should become deliberate,
 reviewable parts of the product.
 
+The product is pre-v1. Interfaces and stored formats may change before the
+first stable v1 release; breaking changes still need explicit versioning and
+migrations that preserve replay protection.
+
 ## 1. Embed Tailcat transport
 
 Transport implementation is in progress on the Luna branch. The client and agent now
@@ -109,10 +113,11 @@ following additional gaps:
   revocation/freshness metadata are not implemented. Epoch, expiry, and
   persisted state reject some rollback, but policy freshness still depends on
   endpoint administration and clock correctness.
-- **Receipts are not a distributed audit log.** Receipts bind a request,
-  decisions, outcome, and output digests, but do not form a sequence or hash
-  chain. There is no external/tamper-evident audit sink, independent retention,
-  auditor role, or checkpoint mechanism. The endpoint can suppress records.
+- **Local receipt chain; external sink deferred.** New receipts have a durable,
+  signed sequence link. Operators can export and verify the chain against a
+  separately retained checkpoint. There is no automatic independent audit
+  sink or auditor role; the endpoint can suppress events after the most recent
+  independently retained checkpoint.
 - **No administrative plane or roles.** There is no dashboard, API, central
   connection administrator, viewer/operator/approver/admin/auditor role model,
   MFA integration, or multi-user session management. CLI approval exists, but

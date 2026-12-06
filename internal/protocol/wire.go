@@ -13,6 +13,13 @@ type Response struct {
 	Result *Result `json:"result,omitempty"`
 }
 
+// AuditedResponse is sent only on the v2 submission subsystem. It keeps the
+// v1 signed receipt bytes unchanged while attaching the separately signed link.
+type AuditedResponse struct {
+	Response  Response           `json:"response"`
+	AuditLink *Signed[AuditLink] `json:"audit_link,omitempty"`
+}
+
 type Result struct {
 	Receipt Signed[Receipt] `json:"receipt"`
 	Stdout  []byte          `json:"stdout"`
@@ -85,4 +92,12 @@ type MonitorEvent struct {
 	Error   string           `json:"error,omitempty"`
 	Receipt *Signed[Receipt] `json:"receipt,omitempty"`
 	Stored  bool             `json:"stored,omitempty"`
+}
+
+type AuditedMonitorEvent struct {
+	Data      []byte             `json:"data,omitempty"`
+	Error     string             `json:"error,omitempty"`
+	Receipt   *Signed[Receipt]   `json:"receipt,omitempty"`
+	AuditLink *Signed[AuditLink] `json:"audit_link,omitempty"`
+	Stored    bool               `json:"stored,omitempty"`
 }

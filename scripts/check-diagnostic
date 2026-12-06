@@ -34,7 +34,7 @@ start_agent() {
         -enable-monitor="$monitor" -host-key "$work/host" -client-key "$work/client.pub" -listen 127.0.0.1:0 > "$work/agent.log" 2>&1 &
     pid=$!
     for attempt in 1 2 3 4 5; do
-        address=$(sed -n 's/.*listening on //p' "$work/agent.log")
+        address=$(sed -n 's/.*listening on //p' "$work/agent.log" | sed 's/ via TCP$//')
         if [ -n "$address" ]; then
             awk -v host="[127.0.0.1]:${address##*:}" '{print host, $1, $2}' "$work/host.pub" > "$work/known_hosts"
             return
@@ -67,6 +67,7 @@ if submit "$work/proposal.json" "$work/reject.json" > "$work/result.json" 2> "$w
 fi
 grep -q 'proposal rejected' "$work/rejection"
 submit "$work/proposal.json" "$work/approve.json" > "$work/result.json"
+"$client" audit-checkpoint -receipt-key "$work/receipt.pub" "$work/result.json" > "$work/checkpoint-1.json"
 kill "$pid"
 wait "$pid" || true
 pid=
@@ -83,6 +84,34 @@ if "$client" receipt -identity "$work/client" -known-hosts "$work/known_hosts" -
     exit 1
 fi
 grep -q 'receipt lookup denied' "$work/wrong-lookup"
+
+# A separately retained signed checkpoint anchors later exports and exposes
+# a missing final receipt even when the endpoint's current database is intact.
+"$client" propose -policy "$work/policy.json" -key "$work/operator" -operator alice uptime > "$work/next-proposal.json"
+"$client" inspect "$work/next-proposal.json" > "$work/next-inspection.json"
+next_digest=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["digest"])' "$work/next-inspection.json")
+"$client" approve -policy "$work/policy.json" -key "$work/approver" -approver bob \
+    -digest "$next_digest" "$work/next-proposal.json" > "$work/next-approval.json"
+submit "$work/next-proposal.json" "$work/next-approval.json" > "$work/next-result.json"
+"$client" audit-checkpoint -receipt-key "$work/receipt.pub" "$work/next-result.json" > "$work/checkpoint-2.json"
+run_agent -export-audit "$work/audit-bundle.json"
+"$client" audit-verify -receipt-key "$work/receipt.pub" -checkpoint "$work/checkpoint-1.json" \
+    "$work/audit-bundle.json"
+python3 - "$work/audit-bundle.json" "$work/truncated-bundle.json" <<'PY'
+import json, sys
+with open(sys.argv[1]) as source:
+    bundle = json.load(source)
+bundle["entries"] = bundle["entries"][:-1]
+bundle["checkpoint"] = bundle["entries"][-1]["link"]
+with open(sys.argv[2], "w") as output:
+    json.dump(bundle, output)
+PY
+if "$client" audit-verify -receipt-key "$work/receipt.pub" -checkpoint "$work/checkpoint-2.json" \
+    "$work/truncated-bundle.json" > "$work/audit-gap" 2>&1; then
+    echo "audit verifier accepted a bundle missing a checkpointed receipt" >&2
+    exit 1
+fi
+echo "Verified receipt chain and detection of a missing checkpointed receipt"
 if [ -n "$stream" ]; then
     submit -stream "$stream" -stream-arg=- -stream-arg="TCP:$address" \
         "$work/proposal.json" "$work/approve.json" > "$work/relay.json"
@@ -100,6 +129,7 @@ python3 - "$work/result.json" <<'PY'
 import base64, json, sys
 with open(sys.argv[1]) as data:
     result = json.load(data)
+result = result["response"]["result"]
 assert result["receipt"]["body"]["outcome"] == "completed"
 uptime, idle = map(float, base64.b64decode(result["stdout"]).split())
 assert uptime >= 0 and idle >= 0
@@ -157,12 +187,13 @@ def session(quit_on_screen):
     return bytes(output), stderr
 
 data, audit = session(True)
-receipt = json.loads(audit.splitlines()[-1])
+audited = json.loads(audit.splitlines()[-1])
+receipt = audited["response"]["result"]["receipt"]
 assert b"Mem" in data and receipt["body"]["outcome"] == "completed"
 assert bytes(receipt["body"]["stdout"]) == hashlib.sha256(data).digest()
 data, audit = session(False)
 assert data == b"" and b"Stored receipt" in audit
-assert json.loads(audit.splitlines()[-1]) == receipt
+assert json.loads(audit.splitlines()[-1]) == audited
 print("Verified approved htop over SSH, terminal output receipt, and cached replay")
 PY
 fi

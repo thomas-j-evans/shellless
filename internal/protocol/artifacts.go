@@ -52,6 +52,34 @@ type Receipt struct {
 	Truncated   bool       `json:"truncated"`
 }
 
+// AuditLink adds sequence and hash-chain metadata without changing the v1
+// receipt's signed representation. The link signs the digest of its receipt.
+type AuditLink struct {
+	Version  int      `json:"version"`
+	Realm    string   `json:"realm"`
+	Target   string   `json:"target"`
+	Receipt  [32]byte `json:"receipt"`
+	Sequence uint64   `json:"sequence"`
+	Previous []byte   `json:"previous,omitempty"`
+}
+
+func (AuditLink) kind() string { return "audit-link" }
+
+type AuditEntry struct {
+	Receipt Signed[Receipt]   `json:"receipt"`
+	Link    Signed[AuditLink] `json:"link"`
+}
+
+// AuditBundle contains an exportable receipt chain and its final signed link
+// checkpoint. Keep the checkpoint outside the agent state as well.
+const AuditBundleVersion = 2
+
+type AuditBundle struct {
+	Version    int                `json:"version"`
+	Entries    []AuditEntry       `json:"entries"`
+	Checkpoint *Signed[AuditLink] `json:"checkpoint,omitempty"`
+}
+
 func (Receipt) kind() string { return "receipt" }
 
 type Submission struct {
@@ -84,4 +112,8 @@ func (d Decision) Sign(key ed25519.PrivateKey) (Signed[Decision], error) {
 
 func (r Receipt) Sign(key ed25519.PrivateKey) (Signed[Receipt], error) {
 	return sign(key, r)
+}
+
+func (l AuditLink) Sign(key ed25519.PrivateKey) (Signed[AuditLink], error) {
+	return sign(key, l)
 }
