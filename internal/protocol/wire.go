@@ -13,8 +13,9 @@ type Response struct {
 	Result *Result `json:"result,omitempty"`
 }
 
-// AuditedResponse is sent only on the v2 submission subsystem. It keeps the
-// v1 signed receipt bytes unchanged while attaching the separately signed link.
+// AuditedResponse is sent on the current audited submission subsystem. It
+// combines the current response with a separately signed link; the pre-v1
+// wire representation may change together with its client and agent.
 type AuditedResponse struct {
 	Response  Response           `json:"response"`
 	AuditLink *Signed[AuditLink] `json:"audit_link,omitempty"`

@@ -53,8 +53,10 @@ gaps, wrong endpoint identities, and exports that do not reach the retained
 checkpoint.
 
 The chain begins with the first result finalized by a version carrying audit
-links. Previously retained v1 receipts remain readable from request replay
-state, but are not retroactively inserted into the signed chain.
+links. The current implementation can still return earlier receipts from
+request replay state, but does not retroactively insert them into the signed
+chain. That pre-v1 behavior may change with a deliberate state or receipt
+migration.
 
 For a receipt-key rotation, retain each old public key and record the first
 audit sequence signed by each replacement key through an authenticated

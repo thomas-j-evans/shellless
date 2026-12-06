@@ -4,9 +4,10 @@ This roadmap captures the next product goals for Shellless. The test workstation
 workflow is temporary; packaging and enrollment should become deliberate,
 reviewable parts of the product.
 
-The product is pre-v1. Interfaces and stored formats may change before the
-first stable v1 release; breaking changes still need explicit versioning and
-migrations that preserve replay protection.
+The product is pre-v1. Interfaces and stored formats may be replaced before
+the first stable v1 release, with coordinated client and agent changes when
+needed. Security-sensitive state must be deliberately migrated or retired;
+never silently reset replay protection, trust bindings, or enrollment.
 
 ## 1. Embed Tailcat transport
 
