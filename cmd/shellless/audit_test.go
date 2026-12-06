@@ -3,9 +3,12 @@ package main
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/thomas-j-evans/shellless/internal/protocol"
+	"golang.org/x/crypto/ssh"
 )
 
 func TestAuditBundleVerifiesAndDetectsGaps(t *testing.T) {
@@ -134,5 +137,53 @@ func TestAuditBundleVerifiesAcrossReceiptKeyRotation(t *testing.T) {
 	}
 	if _, _, err := verifyAuditBundleWithKeys(bundle, nil, wrongBoundary); err == nil {
 		t.Fatal("chain with an incorrect key-rotation boundary was accepted")
+	}
+}
+
+func TestLoadAuditKeyScheduleOrdersAndValidatesTransitions(t *testing.T) {
+	publics := make([]ed25519.PublicKey, 3)
+	for i := range publics {
+		public, _, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		publics[i] = public
+	}
+	dir := t.TempDir()
+	paths := make([]string, len(publics))
+	labels := []string{"initial", "rotated-4", "rotated-9"}
+	for i, public := range publics {
+		sshPublic, err := ssh.NewPublicKey(public)
+		if err != nil {
+			t.Fatal(err)
+		}
+		paths[i] = filepath.Join(dir, labels[i]+".pub")
+		if err := os.WriteFile(paths[i], ssh.MarshalAuthorizedKey(sshPublic), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	schedule, err := loadAuditKeySchedule(paths[0], []string{"9=" + paths[2], "4=" + paths[1]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for sequence, expected := range map[uint64]ed25519.PublicKey{
+		2: publics[0], 4: publics[1], 9: publics[2],
+	} {
+		actual, ok := schedule.keyFor(sequence)
+		if !ok || !actual.Equal(expected) {
+			t.Errorf("key at sequence %d = %x, configured %x", sequence, actual, expected)
+		}
+	}
+
+	for _, rotations := range [][]string{
+		{"1=" + paths[1]},
+		{"not-a-sequence=" + paths[1]},
+		{"4=" + paths[1], "4=" + paths[2]},
+		{"4="},
+	} {
+		if _, err := loadAuditKeySchedule(paths[0], rotations); err == nil {
+			t.Errorf("invalid transitions %q were accepted", rotations)
+		}
 	}
 }
