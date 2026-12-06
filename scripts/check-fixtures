@@ -6,7 +6,7 @@ if [ "$#" -ne 1 ] || [ ! -d "$1" ]; then
     exit 2
 fi
 work=$1
-for role in host client operator approver receipt; do
+for role in host client operator approver receipt policy-authority; do
     ssh-keygen -q -t ed25519 -N '' -f "$work/$role"
     chmod 600 "$work/$role"
 done

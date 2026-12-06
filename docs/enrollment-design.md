@@ -73,17 +73,18 @@ channel. Keep the endpoint state database and replay reservations intact.
 
 ## Policy and freshness boundary
 
-The pairing flow does not distribute policy. Policy remains locally
-provisioned until the signed-policy authority, update format, freshness proof,
-clock assumptions, rotation, and revocation format are designed and
-implemented. The client must display that transport enrollment alone does not
-authorize an operation. Remote policy updates are not permitted by this
-design.
+The pairing flow does not distribute policy. An offline Ed25519 authority
+signs policy documents; the endpoint and operator tools verify them against a
+separately provisioned authority public key. Policy expiry and the persisted
+epoch provide local freshness and rollback checks. Policy changes and authority
+rotation remain administrative file updates; remote policy updates are not
+part of enrollment. Transport enrollment alone does not authorize an operation.
 
 The implementation currently pins
 [`github.com/flynn/noise` v1.1.0](https://pkg.go.dev/github.com/flynn/noise)
 as a prototype dependency. Its latest tagged release is dated February 2024;
 the dependency and handshake require maintenance, supply-chain, and security
 review before release. This document does not supersede v1 SSH enrollment or
-silently migrate existing request and policy state. The enrollment tables are
-an additive state migration.
+silently migrate existing request and policy state. The enrollment and audit
+tables are additive state migrations. Shellless is pre-v1 and formats may
+change before the first stable release.

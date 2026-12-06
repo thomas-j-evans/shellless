@@ -13,8 +13,9 @@ baseline until an explicit versioned migration is designed.
 | Enrollment invitation | Agent and intended client | Authorizes one transport-key pairing before expiry. It does not authorize an operation or policy update. |
 | Operator Ed25519 key | Operator client | Signs an exact, scoped proposal. |
 | Approver Ed25519 key | Approver client | Signs approval or rejection of one proposal. An operator cannot approve its own proposal. |
+| Policy authority Ed25519 key | Offline policy signer and agent/operator trust store | Signs the exact endpoint policy body. The private key stays offline; policy expiry and persisted epochs enforce local freshness/rollback checks. |
 | Receipt Ed25519 key | Agent | Signs execution outcome and output digests. It does not establish policy authority. |
-| Endpoint policy | Agent configuration | Defines enrolled operators, approvers, operations, argument vectors, quorum, epoch, and expiry. It is currently unsigned and locally provisioned. |
+| Endpoint policy | Agent configuration | Defines enrolled operators, approvers, operations, argument vectors, quorum, epoch, and expiry. Its signature is checked against the separately provisioned policy authority key. |
 | Release verification key | Maintainer/client operator | Establishes which signed binaries are accepted. It must be obtained independently of the release artifact. |
 
 Private keys stay with their respective actors. Transport authentication and

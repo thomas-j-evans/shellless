@@ -31,6 +31,7 @@ func main() {
 	hostKey := flag.String("host-key", "", "agent SSH private key")
 	clientKey := flag.String("client-key", "", "authorized client SSH public key")
 	policyPath := flag.String("policy", "", "endpoint policy file")
+	policyAuthorityPath := flag.String("policy-authority-key", "", "trusted policy authority Ed25519 public key")
 	receiptPath := flag.String("receipt-key", "", "agent Ed25519 private receipt key")
 	statePath := flag.String("state", "", "agent replay database")
 	initState := flag.Bool("init-state", false, "create and enroll a new state database, then exit")
@@ -53,17 +54,22 @@ func main() {
 		}
 		return
 	}
-	if *initState && (*policyPath == "" || *receiptPath == "" || *statePath == "") {
-		log.Fatal("-init-state requires -policy, -receipt-key and -state")
+	if *initState && (*policyPath == "" || *policyAuthorityPath == "" || *receiptPath == "" || *statePath == "") {
+		log.Fatal("-init-state requires -policy, -policy-authority-key, -receipt-key and -state")
 	}
 	var submit, monitor, lookup, auditedSubmit, auditedLookup, auditedMonitor func(io.ReadWriter) error
 	var policy authorization.Policy
 	var state *agent.State
 	var receiptPrivate ed25519.PrivateKey
 	if *policyPath != "" {
-		if err := localfiles.LoadJSON(*policyPath, &policy); err != nil {
+		if *policyAuthorityPath == "" {
+			log.Fatal("-policy requires -policy-authority-key")
+		}
+		loadedPolicy, err := localfiles.LoadSignedPolicy(*policyPath, *policyAuthorityPath)
+		if err != nil {
 			log.Fatal(err)
 		}
+		policy = loadedPolicy
 	}
 	if *endpointID == "" {
 		*endpointID = policy.Target

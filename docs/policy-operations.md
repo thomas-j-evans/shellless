@@ -33,10 +33,20 @@ and the syscall filter must establish the confinement or execution fails
 closed.
 
 The policy digest binds the executable, exact arguments, profile, limits,
-paths, operator and approver assignments, and quorum. Use
-`shellless inspect -policy POLICY PROPOSAL` before approving to display these
-effective settings. A proposal or policy change after inspection produces a
-different digest and invalidates the approval.
+paths, operator and approver assignments, and quorum. Use `shellless inspect`
+with both the signed policy and trusted authority key before approving to
+display these effective settings. A proposal or policy change after inspection
+produces a different digest and invalidates the approval.
+
+The agent and operator tools require the signed policy document and the
+separately trusted authority public key. After changing the source policy,
+sign the new contents with the offline authority and distribute the signed
+document and public key through authenticated channels:
+
+```sh
+shellless policy-sign -policy policy-source.json -key policy-authority \
+  > policy.json
+```
 
 This generic profile is not an interactive shell. It denies network access,
 host filesystem writes, capabilities, and subprocess creation. Some system

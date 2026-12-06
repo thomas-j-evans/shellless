@@ -32,11 +32,20 @@ sudo install -o root -g shellless -m 0640 /etc/shellless/identity/host-key /etc/
 sudo install -o root -g shellless -m 0640 /etc/shellless/identity/receipt-key /etc/shellless/receipt-key
 ```
 
-Install the endpoint policy and identity files as `policy.json`, `host-key`,
-and `receipt-key`. Set ownership to `root:shellless` and private key modes to
-`0640`. Keep operator approval-signing keys off the agent. If using existing
-manual SSH enrollment, also install `client-key.pub` and distribute the host
-and receipt public keys to operators over an authenticated channel.
+Sign the policy with the offline authority key before copying it to the agent:
+
+```sh
+shellless policy-sign -policy policy-source.json -key policy-authority \
+  > policy.json
+```
+
+Install the signed endpoint policy as `policy.json`, the policy authority's
+public key as `policy-authority.pub`, and the agent's `host-key` and
+`receipt-key`. The policy-signing private key stays offline. Set ownership to
+`root:shellless` and private key modes to `0640`. Keep operator
+approval-signing keys off the agent. If using existing manual SSH enrollment,
+also install `client-key.pub` and distribute the host, receipt, and policy
+authority public keys to operators over an authenticated channel.
 
 Create `/var/lib/shellless` with ownership `shellless:shellless` and mode
 `0700`. Initialize the database once as the service account:
@@ -44,6 +53,7 @@ Create `/var/lib/shellless` with ownership `shellless:shellless` and mode
 ```sh
 sudo -u shellless /usr/local/libexec/shellless-agent -init-state \
   -state /var/lib/shellless/state.db -policy /etc/shellless/policy.json \
+  -policy-authority-key /etc/shellless/policy-authority.pub \
   -receipt-key /etc/shellless/receipt-key
 ```
 
@@ -111,6 +121,19 @@ agent startup rejects an older epoch or a different policy at its current
 epoch. Restart terminates connections using the old policy. Clients must
 re-propose with the new policy digest. SSH key revocation also requires
 replacing the authorized client key and restarting.
+
+To rotate the policy authority, stop the service, prepare a new authority key
+offline, increment the policy epoch, and re-sign the policy with the new key.
+Replace `policy-authority.pub` and `policy.json`, distribute the new public key
+and signed policy to operator clients over an authenticated channel, then
+restart the service. A mismatched key and policy fail closed. Keep the replay
+database and receipt identity intact.
+
+Host or receipt key rotation is a separate manual trust update. Preserve the
+state database, distribute the replacement public identity to every client,
+then restart with the new private key. A receipt-key change also begins a new
+audit verification trust period; retain the old public key and checkpoint for
+older records.
 
 ## Recover state
 

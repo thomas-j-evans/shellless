@@ -19,16 +19,17 @@ import (
 func propose(args []string) error {
 	flags := flag.NewFlagSet("propose", flag.ContinueOnError)
 	policyPath := flags.String("policy", "", "endpoint policy snapshot")
+	authorityPath := flags.String("policy-authority-key", "", "trusted policy authority Ed25519 public key")
 	keyPath := flags.String("key", "", "operator Ed25519 private key")
 	operator := flags.String("operator", "", "operator ID")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if *operator == "" || *keyPath == "" || *policyPath == "" || flags.NArg() != 1 {
-		return errors.New("usage: shellless propose -policy FILE -key PRIVATE_KEY -operator ID OPERATION")
+	if *operator == "" || *keyPath == "" || *policyPath == "" || *authorityPath == "" || flags.NArg() != 1 {
+		return errors.New("usage: shellless propose -policy SIGNED_FILE -policy-authority-key PUBLIC_KEY -key PRIVATE_KEY -operator ID OPERATION")
 	}
-	var policy authorization.Policy
-	if err := localfiles.LoadJSON(*policyPath, &policy); err != nil {
+	policy, err := localfiles.LoadSignedPolicy(*policyPath, *authorityPath)
+	if err != nil {
 		return err
 	}
 	key, err := localfiles.SigningKey(*keyPath)
@@ -65,17 +66,18 @@ func propose(args []string) error {
 func decide(choice string, args []string) error {
 	flags := flag.NewFlagSet(choice, flag.ContinueOnError)
 	policyPath := flags.String("policy", "", "endpoint policy snapshot")
+	authorityPath := flags.String("policy-authority-key", "", "trusted policy authority Ed25519 public key")
 	keyPath := flags.String("key", "", "approver Ed25519 private key")
 	approver := flags.String("approver", "", "approver ID")
 	expect := flags.String("digest", "", "proposal digest from inspect")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if *approver == "" || *keyPath == "" || *policyPath == "" || *expect == "" || flags.NArg() != 1 {
-		return fmt.Errorf("usage: shellless %s -policy FILE -key PRIVATE_KEY -approver ID -digest HEX PROPOSAL", choice)
+	if *approver == "" || *keyPath == "" || *policyPath == "" || *authorityPath == "" || *expect == "" || flags.NArg() != 1 {
+		return fmt.Errorf("usage: shellless %s -policy SIGNED_FILE -policy-authority-key PUBLIC_KEY -key PRIVATE_KEY -approver ID -digest HEX PROPOSAL", choice)
 	}
-	var policy authorization.Policy
-	if err := localfiles.LoadJSON(*policyPath, &policy); err != nil {
+	policy, err := localfiles.LoadSignedPolicy(*policyPath, *authorityPath)
+	if err != nil {
 		return err
 	}
 	proposal, digest, err := loadProposal(flags.Arg(0))
@@ -124,6 +126,7 @@ func decide(choice string, args []string) error {
 func inspect(args []string) error {
 	flags := flag.NewFlagSet("inspect", flag.ContinueOnError)
 	policyPath := flags.String("policy", "", "endpoint policy snapshot for effective request details")
+	authorityPath := flags.String("policy-authority-key", "", "trusted policy authority Ed25519 public key")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -140,9 +143,12 @@ func inspect(args []string) error {
 		PolicyDigest    string                   `json:"policy_digest,omitempty"`
 		EffectivePolicy *authorization.Operation `json:"effective_policy,omitempty"`
 	}{Digest: fmt.Sprintf("%x", digest), Proposal: proposal.Body}
-	if *policyPath != "" {
-		var policy authorization.Policy
-		if err := localfiles.LoadJSON(*policyPath, &policy); err != nil {
+	if *policyPath != "" || *authorityPath != "" {
+		if *policyPath == "" || *authorityPath == "" {
+			return errors.New("inspect policy details require both -policy and -policy-authority-key")
+		}
+		policy, err := localfiles.LoadSignedPolicy(*policyPath, *authorityPath)
+		if err != nil {
 			return err
 		}
 		policyDigest, err := policy.Digest()

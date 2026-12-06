@@ -9,9 +9,9 @@ Group=shellless
 UMask=0077
 StateDirectory=shellless
 StateDirectoryMode=0700
-Environment=SHELLLESS_LISTEN=127.0.0.1:2222 SHELLLESS_MONITOR=false SHELLLESS_TRANSPORT=tcp SHELLLESS_TAILCAT_ADDRESS_FILE=/var/lib/shellless/tailcat-address SHELLLESS_ENROLLMENT=false SHELLLESS_ENROLLMENT_LISTEN=127.0.0.1:2223 SHELLLESS_ENROLLMENT_INFO_FILE=/var/lib/shellless/enrollment-info
+Environment=SHELLLESS_LISTEN=127.0.0.1:2222 SHELLLESS_MONITOR=false SHELLLESS_TRANSPORT=tcp SHELLLESS_TAILCAT_ADDRESS_FILE=/var/lib/shellless/tailcat-address SHELLLESS_ENROLLMENT=false SHELLLESS_ENROLLMENT_LISTEN=127.0.0.1:2223 SHELLLESS_ENROLLMENT_INFO_FILE=/var/lib/shellless/enrollment-info SHELLLESS_POLICY_AUTHORITY_KEY=/etc/shellless/policy-authority.pub
 EnvironmentFile=-/etc/shellless/agent.env
-ExecStart=/usr/local/libexec/shellless-agent -listen ${SHELLLESS_LISTEN} -transport ${SHELLLESS_TRANSPORT} -tailcat-address-file ${SHELLLESS_TAILCAT_ADDRESS_FILE} -enable-monitor=${SHELLLESS_MONITOR} -enable-enrollment=${SHELLLESS_ENROLLMENT} -enrollment-listen ${SHELLLESS_ENROLLMENT_LISTEN} -enrollment-info-file ${SHELLLESS_ENROLLMENT_INFO_FILE} -host-key /etc/shellless/host-key -client-key /etc/shellless/client-key.pub -receipt-key /etc/shellless/receipt-key -policy /etc/shellless/policy.json -state /var/lib/shellless/state.db
+ExecStart=/usr/local/libexec/shellless-agent -listen ${SHELLLESS_LISTEN} -transport ${SHELLLESS_TRANSPORT} -tailcat-address-file ${SHELLLESS_TAILCAT_ADDRESS_FILE} -enable-monitor=${SHELLLESS_MONITOR} -enable-enrollment=${SHELLLESS_ENROLLMENT} -enrollment-listen ${SHELLLESS_ENROLLMENT_LISTEN} -enrollment-info-file ${SHELLLESS_ENROLLMENT_INFO_FILE} -host-key /etc/shellless/host-key -client-key /etc/shellless/client-key.pub -receipt-key /etc/shellless/receipt-key -policy /etc/shellless/policy.json -policy-authority-key ${SHELLLESS_POLICY_AUTHORITY_KEY} -state /var/lib/shellless/state.db
 Restart=on-failure
 KillMode=control-group
 NoNewPrivileges=yes

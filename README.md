@@ -78,11 +78,16 @@ The agent can create its SSH host and receipt keys locally:
 ./shellless-agent-linux-amd64 -init-keys ./agent-identity
 ```
 
-Set `policy.json` to the endpoint's initial policy, then create replay and
-enrollment state with that policy and receipt key:
+Provision an offline policy authority separately from the SSH and receipt keys.
+Sign the endpoint policy, then create replay and enrollment state from the
+signed policy and receipt key:
 
 ```sh
+ssh-keygen -q -t ed25519 -N '' -f policy-authority
+./shellless-linux-amd64 policy-sign -policy policy-source.json \
+  -key policy-authority > policy.json
 ./shellless-agent-linux-amd64 -init-state -policy policy.json \
+  -policy-authority-key policy-authority.pub \
   -receipt-key ./agent-identity/receipt-key -state state.db
 ```
 
@@ -96,7 +101,7 @@ expires.
 ./shellless-agent-linux-amd64 \
   -host-key ./agent-identity/host-key \
   -receipt-key ./agent-identity/receipt-key \
-  -policy policy.json -state state.db \
+  -policy policy.json -policy-authority-key policy-authority.pub -state state.db \
   -enable-enrollment -endpoint-id bazzite-test \
   -enrollment-listen 127.0.0.1:2223 \
   -enrollment-info-file ./agent-identity/enrollment-info
@@ -150,10 +155,12 @@ quorum of at least two. Artifact signing keys should be provisioned separately
 from SSH transport keys.
 
 ```sh
-./shellless-linux-amd64 propose -policy policy.json -key operator-key \
+./shellless-linux-amd64 propose -policy policy.json -policy-authority-key policy-authority.pub \
+  -key operator-key \
   -operator alice uptime > proposal.json
-./shellless-linux-amd64 inspect -policy policy.json proposal.json
-./shellless-linux-amd64 approve -policy policy.json -key approver-key \
+./shellless-linux-amd64 inspect -policy policy.json -policy-authority-key policy-authority.pub proposal.json
+./shellless-linux-amd64 approve -policy policy.json -policy-authority-key policy-authority.pub \
+  -key approver-key \
   -approver bob -digest INSPECTED_DIGEST proposal.json > approval.json
 ```
 
@@ -169,8 +176,9 @@ and a dedicated Ed25519 receipt key.
 
 ```sh
 ./shellless-agent-linux-amd64 -init-state -state state.db \
-  -policy policy.json -receipt-key receipt-key
+  -policy policy.json -policy-authority-key policy-authority.pub -receipt-key receipt-key
 ./shellless-agent-linux-amd64 -state state.db -policy policy.json \
+  -policy-authority-key policy-authority.pub \
   -receipt-key receipt-key -host-key host-key -client-key client-key.pub
 ./shellless-linux-amd64 submit -identity client-key -known-hosts known_hosts \
   -receipt-key receipt-key.pub proposal.json approval.json

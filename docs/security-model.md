@@ -1,7 +1,7 @@
 # Security model
 
 Each endpoint has a trusted SSH host key, a receipt signing key, a locally
-provisioned policy, and a replay database. An operator has an SSH transport
+provisioned signed policy and its offline authority public key, and a replay database. An operator has an SSH transport
 credential and a separate Ed25519 artifact signing key. Approvers sign
 decisions with independently enrolled Ed25519 keys.
 
@@ -22,8 +22,13 @@ decisions with independently enrolled Ed25519 keys.
   over the exact signed proposal. A supplied signed rejection denies the
   batch. Approval distribution must account for a party withholding a
   rejection.
-- Endpoint administrators control local endpoint policy, key enrollment and
-  rotation, and the integrity of the agent's files. The endpoint OS, the
+- The agent and operator tools verify the signed policy body against an
+  independently provisioned Ed25519 authority public key. The authority
+  private key remains offline. Policy expiry and the persisted monotonic epoch
+  reject expired policy and rollback against current state; they cannot detect
+  an administrator restoring both a stale policy and stale database.
+- Endpoint administrators control local policy installation, key enrollment
+  and rotation, and the integrity of the agent's files. The endpoint OS, the
   enrolled operator and approver private keys, and the release verification
   key are trust anchors. Keep the endpoint clock synchronized for expiry
   checks.
@@ -60,8 +65,9 @@ mounts, a timeout up to 300 seconds, and a separate stdout/stderr limit up to
 filesystem, capabilities, or subprocess creation. Bubblewrap and the syscall
 filter are required; inability to establish confinement fails closed. The
 policy digest binds all of these settings, and the signed proposal and
-approvals bind that digest. `shellless inspect -policy POLICY PROPOSAL` shows
-the effective operation settings before approval.
+approvals bind that digest. Supply the signed policy and its trusted authority
+key to `shellless inspect` to show the effective operation settings before
+approval.
 
 An operation marked `approval_override` must have a quorum of at least two
 distinct approver keys. This represents a policy-authorized exception; the

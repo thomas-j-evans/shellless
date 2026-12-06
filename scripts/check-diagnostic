@@ -22,15 +22,18 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
 "$(dirname "$0")/check-fixtures" "$work"
+"$client" policy-sign -policy "$work/policy.json" -key "$work/policy-authority" > "$work/policy.signed.json"
 
 run_agent() {
-    "$agent" -state "$work/state.db" -policy "$work/policy.json" -receipt-key "$work/receipt" "$@"
+    "$agent" -state "$work/state.db" -policy "$work/policy.signed.json" \
+        -policy-authority-key "$work/policy-authority.pub" -receipt-key "$work/receipt" "$@"
 }
 start_agent() {
     : > "$work/agent.log"
     monitor=false
     if [ "${SHELLLESS_CHECK_MONITOR:-0}" = 1 ]; then monitor=true; fi
-    "$agent" -state "$work/state.db" -policy "$work/policy.json" -receipt-key "$work/receipt" \
+    "$agent" -state "$work/state.db" -policy "$work/policy.signed.json" \
+        -policy-authority-key "$work/policy-authority.pub" -receipt-key "$work/receipt" \
         -enable-monitor="$monitor" -host-key "$work/host" -client-key "$work/client.pub" -listen 127.0.0.1:0 > "$work/agent.log" 2>&1 &
     pid=$!
     for attempt in 1 2 3 4 5; do
@@ -53,11 +56,14 @@ submit() {
 }
 
 run_agent -init-state
-"$client" propose -policy "$work/policy.json" -key "$work/operator" -operator alice uptime > "$work/proposal.json"
-"$client" inspect "$work/proposal.json" > "$work/inspection.json"
+"$client" propose -policy "$work/policy.signed.json" -policy-authority-key "$work/policy-authority.pub" \
+    -key "$work/operator" -operator alice uptime > "$work/proposal.json"
+"$client" inspect -policy "$work/policy.signed.json" -policy-authority-key "$work/policy-authority.pub" \
+    "$work/proposal.json" > "$work/inspection.json"
 digest=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["digest"])' "$work/inspection.json")
 for choice in approve reject; do
-    "$client" "$choice" -policy "$work/policy.json" -key "$work/approver" -approver bob \
+    "$client" "$choice" -policy "$work/policy.signed.json" -policy-authority-key "$work/policy-authority.pub" \
+        -key "$work/approver" -approver bob \
         -digest "$digest" "$work/proposal.json" > "$work/$choice.json"
 done
 start_agent
@@ -87,10 +93,13 @@ grep -q 'receipt lookup denied' "$work/wrong-lookup"
 
 # A separately retained signed checkpoint anchors later exports and exposes
 # a missing final receipt even when the endpoint's current database is intact.
-"$client" propose -policy "$work/policy.json" -key "$work/operator" -operator alice uptime > "$work/next-proposal.json"
-"$client" inspect "$work/next-proposal.json" > "$work/next-inspection.json"
+"$client" propose -policy "$work/policy.signed.json" -policy-authority-key "$work/policy-authority.pub" \
+    -key "$work/operator" -operator alice uptime > "$work/next-proposal.json"
+"$client" inspect -policy "$work/policy.signed.json" -policy-authority-key "$work/policy-authority.pub" \
+    "$work/next-proposal.json" > "$work/next-inspection.json"
 next_digest=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["digest"])' "$work/next-inspection.json")
-"$client" approve -policy "$work/policy.json" -key "$work/approver" -approver bob \
+"$client" approve -policy "$work/policy.signed.json" -policy-authority-key "$work/policy-authority.pub" \
+    -key "$work/approver" -approver bob \
     -digest "$next_digest" "$work/next-proposal.json" > "$work/next-approval.json"
 submit "$work/next-proposal.json" "$work/next-approval.json" > "$work/next-result.json"
 "$client" audit-checkpoint -receipt-key "$work/receipt.pub" "$work/next-result.json" > "$work/checkpoint-2.json"
@@ -136,10 +145,13 @@ assert uptime >= 0 and idle >= 0
 print("Verified uptime receipt, rejection, restart retry and authenticated lookup")
 PY
 if [ "${SHELLLESS_CHECK_MONITOR:-0}" = 1 ]; then
-    "$client" propose -policy "$work/policy.json" -key "$work/operator" -operator alice htop > "$work/monitor.json"
-    "$client" inspect "$work/monitor.json" > "$work/inspection.json"
+    "$client" propose -policy "$work/policy.signed.json" -policy-authority-key "$work/policy-authority.pub" \
+        -key "$work/operator" -operator alice htop > "$work/monitor.json"
+    "$client" inspect -policy "$work/policy.signed.json" -policy-authority-key "$work/policy-authority.pub" \
+        "$work/monitor.json" > "$work/inspection.json"
     digest=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["digest"])' "$work/inspection.json")
-    "$client" approve -policy "$work/policy.json" -key "$work/approver" -approver bob \
+    "$client" approve -policy "$work/policy.signed.json" -policy-authority-key "$work/policy-authority.pub" \
+        -key "$work/approver" -approver bob \
         -digest "$digest" "$work/monitor.json" > "$work/monitor-approval.json"
     python3 - "$client" "$work" "$address" <<'PY'
 import errno, fcntl, hashlib, json, os, pathlib, pty, select, struct, subprocess, sys, termios, time

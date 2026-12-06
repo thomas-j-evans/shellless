@@ -30,6 +30,8 @@ func main() {
 			err = auditCheckpoint(os.Args[2:])
 		case "audit-verify":
 			err = auditVerify(os.Args[2:])
+		case "policy-sign":
+			err = signPolicy(os.Args[2:])
 		case protocol.Approve, protocol.Reject:
 			err = decide(os.Args[1], os.Args[2:])
 		default:

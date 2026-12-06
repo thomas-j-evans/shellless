@@ -43,22 +43,30 @@ USER $RUN_AS
 DOCKER
 docker build -q --build-arg "RUN_AS=$uid:$gid" -t "$image" "$work/image"
 "$(dirname "$0")/check-fixtures" "$work/enrollment"
+"$client" policy-sign -policy "$work/enrollment/policy.json" \
+    -key "$work/enrollment/policy-authority" > "$work/enrollment/policy.signed.json"
+rm "$work/enrollment/policy-authority"
 awk '{print "[127.0.0.1]:2222", $1, $2}' "$work/enrollment/host.pub" > "$work/enrollment/known_hosts"
 
-init=$(docker create --network none "$image" /shellless-agent -init-state -state state.db -policy policy.json -receipt-key receipt)
+init=$(docker create --network none "$image" /shellless-agent -init-state -state state.db \
+    -policy policy.signed.json -policy-authority-key policy-authority.pub -receipt-key receipt)
 docker cp -a "$work/enrollment" "$init:/"
 docker start -a "$init"
 docker cp -a "$init:/enrollment/state.db" "$work/enrollment/state.db"
-container=$(docker create --network none "$image" /shellless-agent -state state.db -policy policy.json \
+container=$(docker create --network none "$image" /shellless-agent -state state.db \
+    -policy policy.signed.json -policy-authority-key policy-authority.pub \
     -receipt-key receipt -host-key host -client-key client.pub)
 docker cp -a "$work/enrollment" "$container:/"
 docker start "$container" >/dev/null
 
-docker exec "$container" /shellless propose -policy policy.json -key operator -operator alice uptime > "$work/proposal.json"
+docker exec "$container" /shellless propose -policy policy.signed.json -policy-authority-key policy-authority.pub \
+    -key operator -operator alice uptime > "$work/proposal.json"
 docker cp -a "$work/proposal.json" "$container:/enrollment/"
-docker exec "$container" /shellless inspect proposal.json > "$work/inspection.json"
+docker exec "$container" /shellless inspect -policy policy.signed.json -policy-authority-key policy-authority.pub \
+    proposal.json > "$work/inspection.json"
 digest=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["digest"])' "$work/inspection.json")
-docker exec "$container" /shellless approve -policy policy.json -key approver -approver bob \
+docker exec "$container" /shellless approve -policy policy.signed.json -policy-authority-key policy-authority.pub \
+    -key approver -approver bob \
     -digest "$digest" proposal.json > "$work/decision.json"
 docker cp -a "$work/decision.json" "$container:/enrollment/"
 docker exec "$container" /shellless submit -identity client -known-hosts known_hosts \
@@ -67,6 +75,7 @@ python3 - "$work/result.json" <<'PY'
 import base64, json, sys
 with open(sys.argv[1]) as f:
     result = json.load(f)
+result = result["response"]["result"]
 assert result["receipt"]["body"]["outcome"] == "completed"
 assert len(base64.b64decode(result["stdout"]).split()) == 2
 print("Verified approved diagnostic with both binaries running unprivileged in a scratch image")

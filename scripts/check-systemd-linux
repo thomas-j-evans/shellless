@@ -60,21 +60,26 @@ sudo -n chown "$account:$account" "$state"
 sudo -n chmod 0700 "$state"
 
 "$(dirname "$0")/check-fixtures" "$work"
-for file in policy.json host-key client-key.pub receipt-key; do
+"$client" policy-sign -policy "$work/policy.json" -key "$work/policy-authority" > "$work/policy.signed.json"
+for file in policy.signed.json policy-authority.pub host-key client-key.pub receipt-key; do
+    output=$file
     case "$file" in
+        policy.signed.json) input=policy.signed.json; output=policy.json ;;
         host-key) input=host ;;
         receipt-key) input=receipt ;;
         client-key.pub) input=client.pub ;;
-        *) input=$file ;;
+        policy-authority.pub) input=policy-authority.pub ; output=policy-authority.pub ;;
+        *) input=$file; output=$file ;;
     esac
-    sudo -n install -m 0640 -o root -g "$account" "$work/$input" "$enrollment/$file"
+    sudo -n install -m 0640 -o root -g "$account" "$work/$input" "$enrollment/$output"
 done
 sudo -n install -m 0755 -o root -g root "$agent" "$binary"
 created_binary=true
 printf 'SHELLLESS_LISTEN=127.0.0.1:0\n' > "$work/agent.env"
 sudo -n install -m 0644 -o root -g root "$work/agent.env" "$enrollment/agent.env"
 sudo -n -u "$account" "$binary" -init-state -state "$state/state.db" \
-    -policy "$enrollment/policy.json" -receipt-key "$enrollment/receipt-key"
+    -policy "$enrollment/policy.json" -policy-authority-key "$enrollment/policy-authority.pub" \
+    -receipt-key "$enrollment/receipt-key"
 
 sed -e "s|^User=shellless$|User=$account|" -e "s|^Group=shellless$|Group=$account|" \
     -e "s|^StateDirectory=shellless$|StateDirectory=$unit|" \
@@ -91,7 +96,7 @@ read_address() {
         invocation=$(systemctl show -p InvocationID --value "$unit.service")
         if [ "$pid" != 0 ] && [ -n "$invocation" ]; then
             address=$(sudo -n journalctl --no-pager -o cat "_SYSTEMD_INVOCATION_ID=$invocation" |
-                sed -n 's/.*listening on //p' | tail -n 1)
+                sed -n 's/.*listening on //p' | sed 's/ via TCP$//' | tail -n 1)
             if [ -n "$address" ]; then
                 test "$(ps -p "$pid" -o uid= | tr -d ' ')" = "$(id -u "$account")"
                 awk -v host="[127.0.0.1]:${address##*:}" '{print host, $1, $2}' "$work/host.pub" > "$work/known_hosts"
@@ -104,10 +109,12 @@ read_address() {
     return 1
 }
 
-"$client" propose -policy "$work/policy.json" -key "$work/operator" -operator alice uptime > "$work/proposal.json"
+"$client" propose -policy "$work/policy.signed.json" -policy-authority-key "$work/policy-authority.pub" \
+    -key "$work/operator" -operator alice uptime > "$work/proposal.json"
 "$client" inspect "$work/proposal.json" > "$work/inspection.json"
 digest=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["digest"])' "$work/inspection.json")
-"$client" approve -policy "$work/policy.json" -key "$work/approver" -approver bob \
+"$client" approve -policy "$work/policy.signed.json" -policy-authority-key "$work/policy-authority.pub" \
+    -key "$work/approver" -approver bob \
     -digest "$digest" "$work/proposal.json" > "$work/approval.json"
 
 submit() {
@@ -130,7 +137,8 @@ policy["epoch"] += 1
 policy["operators"].pop("alice")
 pathlib.Path(sys.argv[2]).write_text(json.dumps(policy))
 PY
-sudo -n install -m 0640 -o root -g "$account" "$work/revoked.json" "$enrollment/new-policy.json"
+"$client" policy-sign -policy "$work/revoked.json" -key "$work/policy-authority" > "$work/revoked.signed.json"
+sudo -n install -m 0640 -o root -g "$account" "$work/revoked.signed.json" "$enrollment/new-policy.json"
 sudo -n mv "$enrollment/new-policy.json" "$enrollment/policy.json"
 sudo -n systemctl restart "$unit.service"
 read_address
