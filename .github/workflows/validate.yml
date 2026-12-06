@@ -49,6 +49,12 @@ jobs:
           go test -race ./...
           CGO_ENABLED=0 go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
           scripts/check-monitor
+      - name: Fuzz enrollment decoders
+        if: matrix.arch == 'amd64'
+        run: |
+          go test ./internal/enrollment -run '^$' -fuzz '^FuzzParseInvitation$' -fuzztime=1m -parallel=4
+          go test ./internal/enrollment -run '^$' -fuzz '^FuzzReadFrame$' -fuzztime=1m -parallel=4
+          go test ./internal/enrollment -run '^$' -fuzz '^FuzzDecodeCanonicalPayload$' -fuzztime=1m -parallel=4
       - name: Test signed artifacts on the native architecture
         env:
           ARCH: ${{ matrix.arch }}
