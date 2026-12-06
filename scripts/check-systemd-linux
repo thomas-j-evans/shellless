@@ -31,7 +31,12 @@ created_state=false
 created_unit=false
 created_binary=false
 cleanup() {
+    result=$?
     if [ "$created_unit" = true ]; then
+        if [ "$result" -ne 0 ]; then
+            sudo -n systemctl status --no-pager -l "$unit.service" >&2 || true
+            sudo -n journalctl -u "$unit.service" --no-pager -n 50 >&2 || true
+        fi
         sudo -n systemctl disable --now "$unit.service" || true
         sudo -n rm -f "$unitfile"
         sudo -n systemctl daemon-reload || true
@@ -42,6 +47,7 @@ cleanup() {
     sudo -n rm -f "$staged_binary" || true
     if [ "$created_user" = true ]; then sudo -n userdel "$account"; fi
     rm -rf "$work"
+    return "$result"
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
@@ -147,6 +153,7 @@ if ! sudo -n systemctl enable --now "$unit.service"; then
     exit 1
 fi
 read_address
+echo "Systemd agent listener ready at $address"
 sudo -n cat "$state/enrollment-info" > "$work/enrollment-info.json"
 invitation=$(python3 - "$work/enrollment-info.json" <<'PY'
 import json, pathlib, sys
@@ -156,6 +163,7 @@ PY
 "$client" enroll -invitation "$invitation" \
     -enrollment-address "127.0.0.1:$enrollment_port" -address "$address" \
     -output-dir "$work/client-enrolled"
+echo "Systemd service completed one-time client enrollment"
 "$client" -identity "$work/client-enrolled/client-key" \
     -known-hosts "$work/client-enrolled/known_hosts" \
     -address "$address" > "$work/enrollment-probe.log"
@@ -165,10 +173,12 @@ client_fingerprint=$(ssh-keygen -lf "$work/enrolled-client.pub" | awk '{print $2
 sudo -n -u "$account" "$binary" -state "$state/state.db" \
     -list-enrolled-clients > "$work/enrolled-clients.txt"
 grep -Fq "$client_fingerprint" "$work/enrolled-clients.txt"
+echo "Systemd agent lists the enrolled client key"
 sed 's/^SHELLLESS_ENROLLMENT=true$/SHELLLESS_ENROLLMENT=false/' "$work/agent.env" > "$work/agent-disabled.env"
 sudo -n install -m 0644 -o root -g root "$work/agent-disabled.env" "$enrollment/agent.env"
 sudo -n systemctl restart "$unit.service"
 read_address
+echo "Systemd agent restarted with enrollment listener disabled"
 submit > "$work/initial.json"
 sudo -n systemctl restart "$unit.service"
 read_address
