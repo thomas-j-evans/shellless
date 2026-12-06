@@ -54,9 +54,10 @@ remaining issues explicitly.
 ## Existing evidence and limits
 
 The current tests cover successful pairing, wrong invitation rejection,
-interrupted handshake without commit followed by retry, atomic invitation
-consumption, duplicate and expired invitations, and pairing followed by SSH
-authentication. CI runs these tests with the race detector on native Linux
+interrupted handshake without commit followed by retry, response loss after
+commit followed by replay rejection, atomic invitation consumption, duplicate
+and expired invitations, and pairing followed by SSH authentication. CI runs
+these tests with the race detector on native Linux
 AMD64 and ARM64. Fuzz targets cover invitation token canonicality, bounded
 frame parsing, and canonical JSON payload decoding. The standard CI test run
 executes their seed corpus, including the parser regression, in [validation

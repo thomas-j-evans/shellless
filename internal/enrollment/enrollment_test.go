@@ -3,6 +3,7 @@ package enrollment
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"net"
 	"testing"
@@ -105,6 +106,111 @@ func TestParseInvitationRejectsNonCanonicalEncoding(t *testing.T) {
 		if _, err := ParseInvitation(encoded); err == nil {
 			t.Fatalf("accepted non-canonical invitation encoding %q", encoded)
 		}
+	}
+}
+
+func TestLostEnrollmentResponseConsumesInvitationAndRequiresFreshInvite(t *testing.T) {
+	invitation, err := NewInvitation("endpoint-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := newEnrollmentSigner(t)
+	client := newEnrollmentSigner(t)
+	_, receiptPrivate, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var consumed bool
+	var committed ssh.PublicKey
+	testCommit := func(key ssh.PublicKey) error {
+		if consumed {
+			return errors.New("enrollment invitation already consumed")
+		}
+		consumed = true
+		committed = key
+		return nil
+	}
+
+	clientConn, serverConn := net.Pipe()
+	serverResult := make(chan struct {
+		consumed bool
+		err      error
+	}, 1)
+	go func() {
+		used, err := Server(serverConn, invitation, host.PublicKey(), receiptPrivate.Public().(ed25519.PublicKey), testCommit)
+		_ = serverConn.Close()
+		serverResult <- struct {
+			consumed bool
+			err      error
+		}{used, err}
+	}()
+
+	state, err := newHandshake(invitation, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	message, _, _, err := state.WriteMessage(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFrame(clientConn, message); err != nil {
+		t.Fatal(err)
+	}
+	message, err = readFrame(clientConn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if payload, _, _, err := state.ReadMessage(nil, message); err != nil || len(payload) != 0 {
+		t.Fatalf("invalid server handshake: payload=%q err=%v", payload, err)
+	}
+	message, sendCipher, _, err := state.WriteMessage(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFrame(clientConn, message); err != nil {
+		t.Fatal(err)
+	}
+	request, err := json.Marshal(enrollmentRequest{
+		Version: version, EndpointID: invitation.EndpointID, ClientKey: client.PublicKey().Marshal(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ciphertext, err := sendCipher.Encrypt(nil, nil, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFrame(clientConn, ciphertext); err != nil {
+		t.Fatal(err)
+	}
+	_ = clientConn.Close() // Simulate losing the authenticated response.
+	result := <-serverResult
+	if !result.consumed || result.err == nil {
+		t.Fatalf("lost response result = consumed %v, error %v; want committed invitation and failed response", result.consumed, result.err)
+	}
+	if !consumed || committed == nil || ssh.FingerprintSHA256(committed) != ssh.FingerprintSHA256(client.PublicKey()) {
+		t.Fatal("lost-response path did not retain the committed client identity")
+	}
+
+	retryClient, retryServer := net.Pipe()
+	retryResult := make(chan struct {
+		consumed bool
+		err      error
+	}, 1)
+	go func() {
+		used, err := Server(retryServer, invitation, host.PublicKey(), receiptPrivate.Public().(ed25519.PublicKey), testCommit)
+		_ = retryServer.Close()
+		retryResult <- struct {
+			consumed bool
+			err      error
+		}{used, err}
+	}()
+	if _, err := Client(retryClient, invitation, client.PublicKey()); err == nil {
+		t.Fatal("consumed invitation was accepted again after the response was lost")
+	}
+	_ = retryClient.Close()
+	if result := <-retryResult; result.consumed || result.err != nil {
+		t.Fatalf("replay result = consumed %v, error %v; want authenticated rejection", result.consumed, result.err)
 	}
 }
 
