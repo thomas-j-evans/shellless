@@ -116,3 +116,7 @@ remain open. This document does not supersede v1 SSH enrollment or silently
 migrate existing request and policy state. The enrollment and audit tables are
 additive state migrations. Shellless is pre-v1 and formats may change before
 the first stable v1 release.
+
+The [independent review brief](enrollment-security-review.md) identifies the
+integration scope, current test coverage, and questions for the reviewer. It is
+preparation only; no independent review has been completed.
