@@ -59,9 +59,12 @@ func ParseInvitation(token string) (Invitation, error) {
 	if token == "" || len(token) > 4096 {
 		return invitation, errors.New("invalid enrollment invitation length")
 	}
-	data, err := base64.RawURLEncoding.DecodeString(token)
+	data, err := base64.RawURLEncoding.Strict().DecodeString(token)
 	if err != nil {
 		return invitation, errors.New("invalid enrollment invitation encoding")
+	}
+	if base64.RawURLEncoding.EncodeToString(data) != token {
+		return invitation, errors.New("non-canonical enrollment invitation encoding")
 	}
 	if err := decodeCanonical(data, &invitation); err != nil {
 		return invitation, errors.New("invalid enrollment invitation data")

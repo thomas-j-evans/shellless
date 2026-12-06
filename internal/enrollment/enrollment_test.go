@@ -92,6 +92,22 @@ func TestNoisePairingAuthenticatesAndExchangesIdentity(t *testing.T) {
 	}
 }
 
+func TestParseInvitationRejectsNonCanonicalEncoding(t *testing.T) {
+	invitation, err := NewInvitation("endpoint-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := invitation.String()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, encoded := range []string{token + "\n", token + "\r\n"} {
+		if _, err := ParseInvitation(encoded); err == nil {
+			t.Fatalf("accepted non-canonical invitation encoding %q", encoded)
+		}
+	}
+}
+
 func TestNoisePairingRejectsWrongInvitation(t *testing.T) {
 	serverInvitation, err := NewInvitation("endpoint-1")
 	if err != nil {
