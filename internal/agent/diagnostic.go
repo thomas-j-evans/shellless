@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/thomas-j-evans/shellless/internal/authorization"
+	"github.com/thomas-j-evans/shellless/internal/execution"
 	"github.com/thomas-j-evans/shellless/internal/protocol"
 )
 
@@ -56,7 +58,8 @@ func (h *Handler) submit(request protocol.Submission) protocol.Response {
 		return protocol.Response{Error: err.Error()}
 	}
 	proposal := request.Proposal.Body
-	if proposal.Operation != "uptime" || len(proposal.Arguments) != 0 {
+	operation, ok := h.policy.Operations[proposal.Operation]
+	if !ok || (operation.Executable == "" && (proposal.Operation != "uptime" || len(proposal.Arguments) != 0)) {
 		return protocol.Response{Error: "unsupported diagnostic"}
 	}
 	reserved, previous, err := h.state.reserve(proposal.ID, approval.Proposal, h.epoch, h.digest)
@@ -73,7 +76,7 @@ func (h *Handler) submit(request protocol.Submission) protocol.Response {
 		}
 		return protocol.Response{Result: &result}
 	}
-	result, err := h.diagnose(proposal, approval)
+	result, err := h.diagnose(proposal, approval, operation)
 	if err != nil {
 		return protocol.Response{Error: "could not create receipt"}
 	}
@@ -84,24 +87,38 @@ func (h *Handler) submit(request protocol.Submission) protocol.Response {
 	return protocol.Response{Result: &result}
 }
 
-func (h *Handler) diagnose(proposal protocol.Proposal, approval authorization.Authorized) (protocol.Result, error) {
+func (h *Handler) diagnose(proposal protocol.Proposal, approval authorization.Authorized, operation authorization.Operation) (protocol.Result, error) {
 	var result protocol.Result
 	exitCode := 0
 	outcome := "completed"
-	file, err := os.Open("/proc/uptime")
-	if err == nil {
-		result.Stdout, err = io.ReadAll(io.LimitReader(file, 4096))
-		file.Close()
+	if operation.Executable != "" {
+		deadline := time.Now().Add(time.Duration(operation.TimeoutSeconds) * time.Second)
+		for _, expiry := range []int64{proposal.ExpiresAt, h.policy.ExpiresAt} {
+			if limit := time.Unix(expiry, 0); limit.Before(deadline) {
+				deadline = limit
+			}
+		}
+		ctx, cancel := context.WithDeadline(context.Background(), deadline)
+		run := execution.RunReadonly(ctx, operation)
+		cancel()
+		result.Stdout, result.Stderr, exitCode, outcome = run.Stdout, run.Stderr, run.Code, run.State
+	} else {
+		file, err := os.Open("/proc/uptime")
+		if err == nil {
+			result.Stdout, err = io.ReadAll(io.LimitReader(file, 4096))
+			file.Close()
+		}
+		if err != nil {
+			exitCode = 1
+			outcome = "failed"
+			result.Stderr = []byte("unable to read Linux uptime\n")
+		}
 	}
-	if err != nil {
-		exitCode = 1
-		outcome = "failed"
-		result.Stderr = []byte("unable to read Linux uptime\n")
-	}
-	result.Receipt, err = (protocol.Receipt{
+	receipt, err := (protocol.Receipt{
 		Version: protocol.Version, Realm: proposal.Realm, Target: proposal.Target,
 		Proposal: approval.Proposal, Decisions: approval.Decisions, Outcome: outcome, ExitCode: &exitCode,
 		CompletedAt: time.Now().Unix(), Stdout: sha256.Sum256(result.Stdout), Stderr: sha256.Sum256(result.Stderr),
 	}).Sign(h.receiptKey)
+	result.Receipt = receipt
 	return result, err
 }

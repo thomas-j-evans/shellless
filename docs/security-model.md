@@ -11,6 +11,11 @@ decisions with independently enrolled Ed25519 keys.
   provider routes. The agent authenticates SSH clients by enrolled public key.
   A stream provider transports encrypted SSH bytes. It can observe timing and
   traffic volume and can delay or drop the connection.
+- First-time transport enrollment uses a ten-minute, 256-bit one-time
+  invitation over a Noise `XXpsk3` channel. The invitation is delivered out of
+  band, and its SHA-256 identifier is stored with the enrolled SSH client key
+  in one SQLite transaction. Pairing does not enroll operator or approver
+  signing keys and does not change endpoint policy.
 - An execution proposal binds the endpoint, operation, arguments, expiry,
   policy digest, and request ID. The agent checks the currently loaded
   endpoint policy and requires a quorum of distinct eligible approval keys
@@ -22,6 +27,10 @@ decisions with independently enrolled Ed25519 keys.
   enrolled operator and approver private keys, and the release verification
   key are trust anchors. Keep the endpoint clock synchronized for expiry
   checks.
+- Operators can list and revoke enrolled transport keys by SSH fingerprint.
+  Static client keys remain controlled by their configured public-key file.
+  Rotating the agent host or receipt key requires authenticated distribution
+  of the new public identities while preserving the endpoint's replay state.
 - The SQLite database reserves a proposal ID before execution. A duplicate
   with matching valid authorization can receive the existing receipt. A
   reservation left by a crash has an indeterminate outcome. Receipt
@@ -31,12 +40,25 @@ decisions with independently enrolled Ed25519 keys.
 
 ## Execution profiles
 
-The uptime operation reads a fixed procfs path in the agent process. The
-optional monitor opens a PTY for fixed read-only htop arguments, with a time
-limit, terminal output limit, separate PID and network namespaces, and a
-seccomp allowlist. The monitor sees its namespace process list and selected
-host aggregate metrics. The signed receipt commits to terminal output and the
-outcome. Review raw terminal output separately if an operator retained it.
+The built-in uptime operation reads a fixed procfs path in the agent process.
+Policy can also define a `readonly-command` operation with an absolute
+`/usr/...` executable, an exact argument vector, explicit read-only path
+mounts, a timeout up to 300 seconds, and a separate stdout/stderr limit up to
+16 KiB. The command runs without a shell, environment, network, writeable host
+filesystem, capabilities, or subprocess creation. Bubblewrap and the syscall
+filter are required; inability to establish confinement fails closed. The
+policy digest binds all of these settings, and the signed proposal and
+approvals bind that digest. `shellless inspect -policy POLICY PROPOSAL` shows
+the effective operation settings before approval.
+
+An operation marked `approval_override` must have a quorum of at least two
+distinct approver keys. This represents a policy-authorized exception; the
+runtime profile's confinement limits cannot be overridden. The optional
+monitor opens a PTY for fixed read-only htop arguments, with a time limit,
+terminal output limit, separate PID and network namespaces, and a seccomp
+allowlist. It sees its namespace process list and selected host aggregate
+metrics. The signed receipt commits to terminal output and the outcome.
+Review raw terminal output separately if an operator retained it.
 
 The supported request surface consists of the Shellless SSH subsystems.
 Native SSH shell, exec, environment, forwarding and X11 requests are denied.

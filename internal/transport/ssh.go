@@ -27,10 +27,19 @@ func LoadSigner(path string) (ssh.Signer, error) {
 }
 
 func ServerConfig(host ssh.Signer, authorized ssh.PublicKey) *ssh.ServerConfig {
+	fingerprint := ssh.FingerprintSHA256(authorized)
+	return ServerConfigWithKeyCheck(host, func(key ssh.PublicKey) bool {
+		return ssh.FingerprintSHA256(key) == fingerprint
+	})
+}
+
+// ServerConfigWithKeyCheck supports enrollment stores that can authorize
+// multiple public keys and update them without replacing the SSH listener.
+func ServerConfigWithKeyCheck(host ssh.Signer, check func(ssh.PublicKey) bool) *ssh.ServerConfig {
 	config := &ssh.ServerConfig{
 		MaxAuthTries: 3,
 		PublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
-			if meta.User() != "shellless" || ssh.FingerprintSHA256(key) != ssh.FingerprintSHA256(authorized) {
+			if meta.User() != "shellless" || check == nil || !check(key) {
 				return nil, errors.New("SSH identity denied")
 			}
 			return nil, nil

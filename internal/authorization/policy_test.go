@@ -3,6 +3,7 @@ package authorization
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"strings"
 	"testing"
 	"time"
 
@@ -62,13 +63,15 @@ func TestAuthorize(t *testing.T) {
 	for _, tt := range []struct {
 		name string
 		edit func(*Policy, *protocol.Submission, *time.Time)
+		want string
 	}{
-		{"valid", nil},
-		{"expired", func(_ *Policy, _ *protocol.Submission, at *time.Time) { *at = time.Unix(1010, 0) }},
-		{"policy change", func(p *Policy, _ *protocol.Submission, _ *time.Time) { p.Epoch++ }},
-		{"wrong endpoint", func(p *Policy, _ *protocol.Submission, _ *time.Time) { p.Target = "two" }},
-		{"missing approval", func(_ *Policy, s *protocol.Submission, _ *time.Time) { s.Decisions = nil }},
-		{"tampered proposal", func(_ *Policy, s *protocol.Submission, _ *time.Time) { s.Proposal.Body.ExpiresAt++ }},
+		{"valid", nil, ""},
+		{"expired", func(_ *Policy, _ *protocol.Submission, at *time.Time) { *at = time.Unix(1010, 0) }, ""},
+		{"expired policy", func(p *Policy, _ *protocol.Submission, _ *time.Time) { p.ExpiresAt = 1000 }, "invalid or expired"},
+		{"policy change", func(p *Policy, _ *protocol.Submission, _ *time.Time) { p.Epoch++ }, ""},
+		{"wrong endpoint", func(p *Policy, _ *protocol.Submission, _ *time.Time) { p.Target = "two" }, ""},
+		{"missing approval", func(_ *Policy, s *protocol.Submission, _ *time.Time) { s.Decisions = nil }, ""},
+		{"tampered proposal", func(_ *Policy, s *protocol.Submission, _ *time.Time) { s.Proposal.Body.ExpiresAt++ }, ""},
 		{"re-signed proposal with old approval", func(_ *Policy, s *protocol.Submission, _ *time.Time) {
 			body := s.Proposal.Body
 			body.ExpiresAt++
@@ -77,16 +80,16 @@ func TestAuthorize(t *testing.T) {
 				t.Fatal(err)
 			}
 			s.Proposal = signed
-		}},
+		}, ""},
 		{"rejection", func(_ *Policy, s *protocol.Submission, _ *time.Time) {
 			s.Decisions[0] = decide("approver", protocol.Reject, approver)
-		}},
+		}, ""},
 		{"duplicate approver key", func(_ *Policy, s *protocol.Submission, _ *time.Time) {
 			s.Decisions = append(s.Decisions, decide("alias", protocol.Approve, approver))
-		}},
+		}, ""},
 		{"operator key under alias", func(_ *Policy, s *protocol.Submission, _ *time.Time) {
 			s.Decisions[0] = decide("operator-alias", protocol.Approve, operator)
-		}},
+		}, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			current := policy
@@ -100,6 +103,9 @@ func TestAuthorize(t *testing.T) {
 				if err == nil {
 					t.Fatal("invalid submission was authorized")
 				}
+				if tt.want != "" && !strings.Contains(err.Error(), tt.want) {
+					t.Fatalf("error = %q, want %q", err, tt.want)
+				}
 				return
 			}
 			if err != nil {
@@ -107,6 +113,40 @@ func TestAuthorize(t *testing.T) {
 			}
 			if accepted.Proposal != proposalDigest || len(accepted.Decisions) != 1 {
 				t.Fatalf("unexpected authorization bindings: %+v", accepted)
+			}
+		})
+	}
+}
+
+func TestPolicyCommandRuntimeAndExceptionQuorum(t *testing.T) {
+	base := Operation{
+		Operators: []string{"operator"}, Approvers: []string{"a", "b"}, Quorum: 2,
+		Executable: "/usr/bin/rpm-ostree", RuntimeProfile: "readonly-command",
+		TimeoutSeconds: 30, OutputLimitBytes: 8192, ReadOnlyPaths: []string{"/ostree/deploy"},
+		ApprovalOverride: true,
+	}
+	if !validOperation(base) {
+		t.Fatal("valid policy command rejected")
+	}
+	for _, mutate := range []struct {
+		name string
+		edit func(*Operation)
+	}{
+		{"shell path", func(op *Operation) { op.Executable = "/bin/sh" }},
+		{"unknown profile", func(op *Operation) { op.RuntimeProfile = "interactive" }},
+		{"unbounded time", func(op *Operation) { op.TimeoutSeconds = 301 }},
+		{"oversized output", func(op *Operation) { op.OutputLimitBytes = 17 << 10 }},
+		{"state directory", func(op *Operation) { op.ReadOnlyPaths = []string{"/var/lib/shellless"} }},
+		{"state ancestor", func(op *Operation) { op.ReadOnlyPaths = []string{"/etc"} }},
+		{"filesystem root", func(op *Operation) { op.ReadOnlyPaths = []string{"/"} }},
+		{"exception without quorum", func(op *Operation) { op.Quorum = 1 }},
+	} {
+		t.Run(mutate.name, func(t *testing.T) {
+			op := base
+			op.ReadOnlyPaths = append([]string(nil), base.ReadOnlyPaths...)
+			mutate.edit(&op)
+			if validOperation(op) && !(op.ApprovalOverride && op.Quorum < 2) {
+				t.Fatal("invalid policy command accepted")
 			}
 		})
 	}

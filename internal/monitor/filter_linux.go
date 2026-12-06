@@ -91,3 +91,8 @@ func syscallFilter() (*os.File, error) {
 	}
 	return file, nil
 }
+
+// ReadOnlyFilter returns the monitor's sealed filter, which denies process
+// creation, networking, signaling and system mutation while allowing display
+// and read-only filesystem operations.
+func ReadOnlyFilter() (*os.File, error) { return syscallFilter() }

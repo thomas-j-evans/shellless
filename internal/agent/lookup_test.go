@@ -51,7 +51,7 @@ func TestLookupExpiredProposalRequiresFreshOperatorProof(t *testing.T) {
 	if err != nil || !first {
 		t.Fatalf("reserve: %v", err)
 	}
-	result, err := handler.diagnose(proposal.Body, authorization.Authorized{Proposal: digest})
+	result, err := handler.diagnose(proposal.Body, authorization.Authorized{Proposal: digest}, authorization.Operation{})
 	if err != nil {
 		t.Fatal(err)
 	}

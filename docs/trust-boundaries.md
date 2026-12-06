@@ -1,0 +1,100 @@
+# Trust boundaries and compatibility decisions
+
+This document records the current Shellless trust model and the constraints for
+the Luna roadmap work. The current v1 protocol remains the compatibility
+baseline until an explicit versioned migration is designed.
+
+## Authorities and keys
+
+| Key or authority | Holder | Authorizes |
+| --- | --- | --- |
+| SSH host key | Agent | Authenticates the agent transport endpoint to a client. It does not authorize operations. |
+| SSH client key | Client | Authenticates a transport client to the agent. It does not authorize operations. |
+| Enrollment invitation | Agent and intended client | Authorizes one transport-key pairing before expiry. It does not authorize an operation or policy update. |
+| Operator Ed25519 key | Operator client | Signs an exact, scoped proposal. |
+| Approver Ed25519 key | Approver client | Signs approval or rejection of one proposal. An operator cannot approve its own proposal. |
+| Receipt Ed25519 key | Agent | Signs execution outcome and output digests. It does not establish policy authority. |
+| Endpoint policy | Agent configuration | Defines enrolled operators, approvers, operations, argument vectors, quorum, epoch, and expiry. It is currently unsigned and locally provisioned. |
+| Release verification key | Maintainer/client operator | Establishes which signed binaries are accepted. It must be obtained independently of the release artifact. |
+
+Private keys stay with their respective actors. Transport authentication and
+operation authorization are separate checks. A valid SSH connection grants no
+execution authority. A valid operator proposal also requires the policy's
+approval quorum. Any signed rejection in the submitted decision set rejects
+the submission. A policy operation may mark an explicit approval override,
+which requires at least two independent approvers and remains bound to the
+policy digest. Overrides cannot exceed the fixed read-only profile bounds.
+
+## Transport and confidentiality
+
+The client and agent establish SSH directly over a `net.Conn`. Direct TCP and
+the configured stream provider both carry that same SSH connection. The
+provider can observe its own peer metadata, timing, traffic volume, and
+availability, and can delay or drop bytes. It cannot read or alter authenticated
+SSH payloads without detection. The current provider interface does not define
+store-and-forward behavior.
+
+Tailcat integration must preserve the SSH client-agent boundary. Tailcat
+addresses are routing capabilities and are not endpoint identities. Switching
+transport must not change the host key, policy scope, request identity, or
+replay database. Direct TCP binds as configured by the agent. The deployment
+default is loopback; external reachability is a deployment choice. Tailcat may
+use direct UDP or a relay, so it does not by itself promise strict outbound-only
+network behavior.
+
+## State, freshness, and rollback
+
+Agent SQLite state binds the endpoint realm, target, policy epoch, and digest.
+It reserves proposal IDs before execution. A stored result may be replayed to
+the same valid request. A reservation without a result is indeterminate and
+must not be re-executed. Restoring stale state can permit replay, so backup and
+recovery must preserve the current database or require fresh endpoint identity
+and keys.
+
+Policy expiry and proposal expiry are checked against the endpoint clock.
+Epoch and digest checks reject rollback against the database currently in use.
+The current design does not authenticate policy updates, provide signed
+revocation metadata, or prove freshness if an administrator restores both an
+older policy and stale state. Signed policy work must address these limits
+without silently reinterpreting v1 policy files.
+
+## Protocol compatibility
+
+The v1 client and agent use SSH subsystem names for probe, submission, monitor,
+and receipt lookup. Unknown subsystems and native shell, exec, forwarding, and
+X11 requests are rejected. Operation artifacts are signed JSON structures.
+Changes to signed fields, canonical encoding, policy semantics, receipt meaning,
+or subsystem framing require a protocol version change or a compatibility
+design. Existing v1 proposal, decision, receipt, and SQLite state formats must
+remain readable until a documented migration or explicit re-enrollment path is
+provided.
+
+No migration may weaken replay protection. If an old state cannot be migrated
+with its request reservations and policy binding intact, the agent must refuse
+to start under the old endpoint identity and require fresh enrollment.
+
+## Fail-closed conditions
+
+The agent must reject execution when identity, host verification, signature,
+policy scope or digest, expiry, quorum, replay state, runtime profile, or
+resource limits cannot be validated. Invalid or stale policy, duplicate
+approval keys, an operator approving their own request, incomplete durable
+reservation, and unsupported protocol versions fail closed. Transport loss
+before a signed receipt leaves the outcome unknown; clients must use receipt
+lookup or investigate the endpoint before submitting a new request.
+
+## Deferred trust decisions
+
+- Define a signed policy authority, update channel, freshness proof, and
+  revocation format before enabling remote policy updates.
+- Define whether receipt encryption is needed beyond SSH before introducing
+  message storage or asynchronous brokers.
+- The enrollment exchange, expiry, one-time use, persistence, and recovery
+  rules are implemented as described in [enrollment-design.md](enrollment-design.md).
+  The Noise dependency and protocol still require independent security review.
+- Define execution profiles as explicit capabilities. Approval can authorize a
+  request within those capabilities but cannot grant the agent new ambient
+  privileges.
+- Treat a broker as an untrusted reachability service. A future asynchronous
+  broker requires a separately versioned encrypted envelope, metadata policy,
+  expiry, replay rules, and independent audit retention.

@@ -6,6 +6,11 @@ reviewable parts of the product.
 
 ## 1. Embed Tailcat transport
 
+Transport implementation is in progress on the Luna branch. The client and agent now
+embed pinned Tailcat, and a local SSH probe passes over Tailcat. Cross-machine,
+private-overlay, and relay-fallback checks remain outstanding. See the
+[implementation plan](luna-implementation-plan.md) for acceptance evidence.
+
 - Embed Tailcat in both the client and agent so users do not need a separate
   Tailcat installation.
 - Keep the transport replaceable, with direct TCP and external stream providers
@@ -14,6 +19,14 @@ reviewable parts of the product.
   treating the address as the agent's identity.
 
 ## 2. Secure agent enrollment
+
+The Luna branch now generates endpoint and client transport keys locally,
+pairs over a dedicated Noise PSK exchange, stores single-use invitations and
+client keys in SQLite, and creates a client trust bundle. TCP pairing followed
+by SSH authentication passes an end-to-end test. Client listing and transport
+key revocation are available from the agent CLI. Key rotation, signed policy,
+recovery after a lost response, and security review remain open; see the
+[implementation plan](luna-implementation-plan.md).
 
 - Add an enrollment flow that creates agent and client identities and binds
   them to an endpoint and policy.
@@ -29,6 +42,11 @@ reviewable parts of the product.
 
 ## 3. Make policy and approvals govern execution
 
+Policy-defined read-only commands are implemented with signed policy binding,
+explicit argv, a required quorum, a bounded runtime profile, and a two-approver
+exception marker. The system-specific Bazzite diagnostic and target validation
+remain open; see the [implementation plan](luna-implementation-plan.md).
+
 - Remove hard-coded operation restrictions from the agent implementation.
 - Let endpoint policy define permitted operations, argument constraints,
   operators, approvers, approval quorum, and expiry.
@@ -40,6 +58,10 @@ reviewable parts of the product.
   met.
 
 ## 4. Minimal, reversible agent lifecycle
+
+The deployment guide now documents the reversible service lifecycle and the
+Ubuntu systemd validation script covers restart and revocation. A real reboot,
+upgrade, and removal run on the Bazzite workstation remains open.
 
 - Provide a minimal setup that can keep the agent available across reboots,
   with clear user and filesystem permissions.
@@ -66,11 +88,13 @@ following additional gaps:
   reconnect/backoff, queued delivery, cancellation, or offline approval flow.
   This was later deferred with the broker, but remains needed if asynchronous
   administration becomes a product goal.
-- **No general structured execution engine.** `uptime` and the confined `htop`
-  monitor are hard-coded in the agent. Policy selects exact operation names and
-  argument vectors, but cannot define executable paths, environment, working
-  directory, time/resource limits, or execution profiles. There is no generic
-  policy-authorized execution or approval override mechanism.
+- **Constrained general execution only.** Policy can define explicit
+  read-only commands with exact argv, executable, approved path mounts,
+  timeout/output limits, and a confined noninteractive profile. Marked policy
+  exceptions require two approvers. There is no interactive command profile,
+  writable profile, configurable environment, or user-defined sandbox yet.
+  The Bazzite update diagnostic is not selected until the workstation error is
+  captured and safe evidence identified.
 - **No general interactive-process model.** The PTY protocol is dedicated to
   `htop`; there are no policy-bound process sessions, configurable session
   duration, signal rules, environment allowlists, scoped editors, or runtime
@@ -78,12 +102,13 @@ following additional gaps:
 - **No client-side shell conveniences.** There is no local command history,
   endpoint selection, aliases, local pipeline composition, or separately
   authorized redirection/command graph.
-- **Limited identity and policy lifecycle.** SSH client and host keys,
-  operator and approver signing keys, receipt keys, and policy are provisioned
-  separately by hand. There is no root authority, certificate chain, signed
-  policy distribution, enrollment protocol, or signed revocation/freshness
-  metadata. Epoch and persisted state prevent some rollback, but policy
-  freshness still depends on endpoint administration and clock correctness.
+- **Limited identity and policy lifecycle.** SSH transport identities can be
+  enrolled with a single-use invitation and client keys can be revoked. Host
+  and receipt key rotation, operator and approver signing key provisioning,
+  root authority, certificate chains, signed policy distribution, and signed
+  revocation/freshness metadata are not implemented. Epoch, expiry, and
+  persisted state reject some rollback, but policy freshness still depends on
+  endpoint administration and clock correctness.
 - **Receipts are not a distributed audit log.** Receipts bind a request,
   decisions, outcome, and output digests, but do not form a sequence or hash
   chain. There is no external/tamper-evident audit sink, independent retention,
@@ -92,10 +117,11 @@ following additional gaps:
   connection administrator, viewer/operator/approver/admin/auditor role model,
   MFA integration, or multi-user session management. CLI approval exists, but
   it uses files and does not provide interactive pending-approval delivery.
-- **No generic broker abstraction beyond stream providers.** Direct TCP and an
-  explicit stdin/stdout stream provider work. Tailcat is currently an external
-  process; native Tailnet/Headscale/WireGuard support, asynchronous brokers,
-  transport negotiation, and automatic path selection are absent.
+- **No generic broker abstraction beyond stream providers.** Direct TCP, an
+  explicit stdin/stdout stream provider, and embedded Tailcat are implemented.
+  Cross-machine Tailcat and relay fallback still need validation. Native
+  Tailnet/Headscale/WireGuard support, asynchronous brokers, transport
+  negotiation, and automatic path selection are absent.
 - **No confidentiality layer above SSH.** SSH protects the client-agent
   connection, including through a byte-stream provider. Proposals and
   decisions are signed, but there is no independently encrypted application
@@ -119,12 +145,14 @@ following additional gaps:
   sufficient for a live byte-stream provider, but not for a broker that stores
   and forwards messages.
 - The transcript proposed broad policy-selected structured processes and
-  confinement profiles. The current implementation has two fixed operations;
-  the existing policy cannot override those code-level restrictions. This is
-  a product gap, not an intended final restriction.
+  confinement profiles. The read-only command profile now covers explicit,
+  bounded noninteractive operations. Interactive sessions remain limited to
+  the fixed htop monitor, and writable profiles remain open product and
+  security work.
 - The transcript proposed optional direct tailnet and ad hoc Tailcat paths.
-  The current implementation supports direct TCP and user-specified stream
-  providers only; neither transport is embedded or discovered automatically.
+  The current implementation embeds Tailcat and supports direct TCP and
+  user-specified stream providers. Tailcat route discovery, relay fallback,
+  and native Tailnet/Headscale/WireGuard adapters remain open.
 - Several transcript security goals remain design requirements rather than
   delivered features: hardware-backed keys, MFA, signed revocation, independent
   audit retention, metadata minimization, and availability across brokers.

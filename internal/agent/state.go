@@ -3,10 +3,12 @@ package agent
 import (
 	"bytes"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
@@ -47,14 +49,33 @@ func prepare(db *sql.DB, initialize bool) error {
 		_, err := db.Exec(`CREATE TABLE requests (
 			id TEXT PRIMARY KEY, digest BLOB NOT NULL, result BLOB
 		); CREATE TABLE policy (epoch TEXT NOT NULL, digest TEXT NOT NULL,
-			realm TEXT NOT NULL, target TEXT NOT NULL);`)
+			realm TEXT NOT NULL, target TEXT NOT NULL);
+			CREATE TABLE enrollment_invitations (
+				id TEXT PRIMARY KEY, endpoint_id TEXT NOT NULL,
+				expires_at INTEGER NOT NULL, consumed INTEGER NOT NULL DEFAULT 0
+			);
+			CREATE TABLE enrolled_clients (
+				public_key BLOB PRIMARY KEY, enrolled_at INTEGER NOT NULL
+			);`)
 		return err
 	}
 	var count int
 	if err := db.QueryRow("SELECT count(*) FROM requests WHERE 0").Scan(&count); err != nil {
 		return err
 	}
-	return db.QueryRow("SELECT count(*) FROM policy WHERE 0").Scan(&count)
+	if err := db.QueryRow("SELECT count(*) FROM policy WHERE 0").Scan(&count); err != nil {
+		return err
+	}
+	// Additive migration for v1 state databases: request replay and policy
+	// binding tables are unchanged, and enrollment data remains in this same
+	// SQLite transaction domain.
+	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS enrollment_invitations (
+		id TEXT PRIMARY KEY, endpoint_id TEXT NOT NULL,
+		expires_at INTEGER NOT NULL, consumed INTEGER NOT NULL DEFAULT 0
+	); CREATE TABLE IF NOT EXISTS enrolled_clients (
+		public_key BLOB PRIMARY KEY, enrolled_at INTEGER NOT NULL
+	);`)
+	return err
 }
 
 func (s *State) Close() error { return s.db.Close() }
@@ -117,6 +138,97 @@ func (s *State) finish(id string, digest [32]byte, receipt []byte) error {
 	}
 	if count != 1 {
 		return errors.New("could not finalize reservation")
+	}
+	return nil
+}
+
+// CreateInvitation stores only the SHA-256 identifier of a uniformly random
+// invitation secret. The endpoint and expiration are bound to that ID.
+func (s *State) CreateInvitation(id, endpointID string, expiresAt int64) error {
+	decoded, err := hex.DecodeString(id)
+	if err != nil || len(decoded) != 32 || endpointID == "" || expiresAt <= time.Now().Unix() {
+		return errors.New("invalid enrollment invitation")
+	}
+	_, err = s.db.Exec("INSERT INTO enrollment_invitations (id, endpoint_id, expires_at) VALUES (?, ?, ?)",
+		id, endpointID, expiresAt)
+	return err
+}
+
+// ConsumeInvitation atomically consumes an unused, unexpired invitation and
+// enrolls its client key. A failed transaction leaves neither change visible.
+func (s *State) ConsumeInvitation(id, endpointID string, publicKey []byte, now time.Time) error {
+	decoded, err := hex.DecodeString(id)
+	if err != nil || len(decoded) != 32 || endpointID == "" || len(publicKey) == 0 || len(publicKey) > 4096 {
+		return errors.New("invalid enrollment data")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var storedEndpoint string
+	var expiresAt int64
+	var consumed bool
+	if err := tx.QueryRow(`SELECT endpoint_id, expires_at, consumed FROM enrollment_invitations WHERE id=?`, id).
+		Scan(&storedEndpoint, &expiresAt, &consumed); err != nil {
+		return errors.New("unknown enrollment invitation")
+	}
+	if storedEndpoint != endpointID || expiresAt <= now.Unix() || consumed {
+		return errors.New("enrollment invitation is expired, consumed or for another endpoint")
+	}
+	if _, err := tx.Exec(`INSERT INTO enrolled_clients (public_key, enrolled_at) VALUES (?, ?)`, publicKey, now.Unix()); err != nil {
+		return errors.New("client key is already enrolled or could not be stored")
+	}
+	result, err := tx.Exec(`UPDATE enrollment_invitations SET consumed=1 WHERE id=? AND consumed=0`, id)
+	if err != nil {
+		return err
+	}
+	if changed, err := result.RowsAffected(); err != nil || changed != 1 {
+		return errors.New("enrollment invitation was consumed concurrently")
+	}
+	return tx.Commit()
+}
+
+func (s *State) HasEnrolledClient(publicKey []byte) (bool, error) {
+	var found int
+	err := s.db.QueryRow("SELECT 1 FROM enrolled_clients WHERE public_key=?", publicKey).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func (s *State) EnrolledClientKeys() ([][]byte, error) {
+	rows, err := s.db.Query("SELECT public_key FROM enrolled_clients ORDER BY enrolled_at, public_key")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var keys [][]byte
+	for rows.Next() {
+		var key []byte
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		keys = append(keys, append([]byte(nil), key...))
+	}
+	return keys, rows.Err()
+}
+
+func (s *State) RevokeEnrolledClient(publicKey []byte) error {
+	if len(publicKey) == 0 || len(publicKey) > 4096 {
+		return errors.New("invalid client public key")
+	}
+	result, err := s.db.Exec("DELETE FROM enrolled_clients WHERE public_key=?", publicKey)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count != 1 {
+		return errors.New("enrolled client key was not found")
 	}
 	return nil
 }

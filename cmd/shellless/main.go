@@ -22,6 +22,8 @@ func main() {
 			err = openMonitor(os.Args[2:])
 		case "submit":
 			err = submit(os.Args[2:])
+		case "enroll":
+			err = enroll(os.Args[2:])
 		case "inspect":
 			err = inspect(os.Args[2:])
 		case protocol.Approve, protocol.Reject:

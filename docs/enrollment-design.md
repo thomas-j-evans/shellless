@@ -1,0 +1,89 @@
+# Enrollment protocol design
+
+This is the protocol decision for roadmap milestone 3. It is a design gate, not
+an implementation claim. Enrollment changes SSH transport trust only; it does
+not enroll an operator, approve a policy, or grant operation authority.
+
+## Invitation and pairing
+
+- The agent creates a uniformly random 32-byte invitation (256 bits of
+  entropy) and gives it a ten-minute lifetime. Endpoint state stores only the
+  SHA-256 identifier, endpoint ID, expiry, and consumed flag. While the
+  enrollment listener is running, the agent keeps the secret in memory and
+  writes a mode-0600 pairing file for the local operator; that file is removed
+  after consumption or expiry.
+- The invitation is conveyed to the client through a separate authenticated
+  channel. The Tailcat address or other route may be sent alongside it, but is
+  never an identity credential. A short human-readable code is out of scope;
+  there is no password-authenticated key exchange in this protocol.
+- Pairing uses a dedicated enrollment transport, separate from the SSH
+  listener. The client supplies its SSH public key. The agent supplies its
+  endpoint ID, SSH host public key, and receipt verification public key. The
+  separate pairing file carries the invitation expiry. No private key crosses
+  the wire.
+- Pairing uses the Noise pattern
+  `Noise_XXpsk3_25519_ChaChaPoly_SHA256`.
+  The invitation is the one-time PSK. The protocol prologue binds the version,
+  endpoint ID, and invitation ID. Enrollment identity records are sent only
+  inside the encrypted Noise channel. The implementation rejects unexpected
+  message order, oversize frames, unknown fields, and non-canonical or trailing
+  JSON data.
+- Pairing succeeds only after both sides complete the Noise handshake and
+  verify the endpoint and invitation binding. This prevents an
+  unauthenticated relay from substituting keys. An attacker who obtains the
+  invitation can enroll first; its short lifetime and independent delivery
+  are therefore security requirements.
+
+## Consumption, persistence, and recovery
+
+- The agent marks the invitation consumed and stores the new client key in
+  one durable enrollment-store transaction. Authorization uses that store and
+  becomes visible only after commit. A consumed invitation cannot be retried,
+  even if the response is lost. The client must request a new invitation
+  after an interrupted or ambiguous pairing.
+- The invitation-use record and new client public key are persisted in one
+  SQLite transaction. Host and receipt keypairs remain in their local
+  mode-restricted identity directory. Existing enrolled keys are not
+  overwritten by re-enrollment. Rotation is an explicit administrative
+  action with old-key revocation and audit evidence.
+- The client writes the host public key to a `known_hosts` file using the
+  logical SSH address and stores the receipt public key separately. The bundle
+  includes the endpoint ID and both public identities. It refuses to replace
+  an existing output directory. The bundle is assembled in a temporary
+  directory with restrictive permissions, fsync, and atomic rename.
+- If the endpoint commits but the client does not receive the response, the
+  invitation remains consumed. Recovery requires an administrator to inspect
+  the endpoint's enrolled key fingerprint with `-list-enrolled-clients`,
+  revoke the orphaned key with `-revoke-client-fingerprint`, and issue a fresh
+  invitation; it must not roll back invitation-use state.
+
+Agent host and receipt keypairs are generated locally with
+`shellless-agent -init-keys DIR`; the client SSH key is generated locally by
+`shellless enroll`.
+The client command writes its private key, SSH `known_hosts` entry, and receipt
+public key to a new directory and refuses to replace an existing directory.
+The endpoint ID for enrollment must match the policy target. The pairing
+exchange does not enroll operator/approver keys or authorize a policy
+operation. Client transport key revocation is available by fingerprint in the
+agent CLI. Static client keys still require removal from their file and an
+agent restart. Host and receipt key rotation requires stopping the agent,
+creating replacement keys, updating the root-owned configuration, and
+distributing the new public identities to every client over an authenticated
+channel. Keep the endpoint state database and replay reservations intact.
+
+## Policy and freshness boundary
+
+The pairing flow does not distribute policy. Policy remains locally
+provisioned until the signed-policy authority, update format, freshness proof,
+clock assumptions, rotation, and revocation format are designed and
+implemented. The client must display that transport enrollment alone does not
+authorize an operation. Remote policy updates are not permitted by this
+design.
+
+The implementation currently pins
+[`github.com/flynn/noise` v1.1.0](https://pkg.go.dev/github.com/flynn/noise)
+as a prototype dependency. Its latest tagged release is dated February 2024;
+the dependency and handshake require maintenance, supply-chain, and security
+review before release. This document does not supersede v1 SSH enrollment or
+silently migrate existing request and policy state. The enrollment tables are
+an additive state migration.

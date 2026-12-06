@@ -2,9 +2,10 @@
 
 Use the artifact for your CPU architecture. The initial service baseline
 is Ubuntu 24.04 with systemd and procfs. The uptime diagnostic runs without
-host application libraries. The optional monitor profile also requires
-Bubblewrap, read-only-capable htop, and support for the namespace and
-seccomp controls described in the [README](../README.md).
+host application libraries. Policy-defined read-only commands and the optional
+monitor profile require Bubblewrap and support for the namespace and seccomp
+controls described in the [README](../README.md). The monitor also requires
+read-only-capable htop.
 
 On a host enforcing Ubuntu's AppArmor user namespace restrictions, verify
 that the installed Bubblewrap executable has the required namespace
@@ -20,11 +21,22 @@ with ownership `root:root` and mode `0755`. Create the system user and group
 `shellless` with no login shell.
 
 Create `/etc/shellless` with ownership `root:shellless` and mode `0750`.
-Install the endpoint policy, SSH host private key, receipt private key, and
-authorized client public key as `policy.json`, `host-key`, `receipt-key`, and
-`client-key.pub`. Set ownership to `root:shellless` and mode to `0640`.
-Distribute the corresponding host and receipt public keys to operators over
-an authenticated channel. Keep operator approval-signing keys off the agent.
+Generate the agent's SSH host and receipt keys on the endpoint:
+
+```sh
+sudo /usr/local/libexec/shellless-agent -init-keys /etc/shellless/identity
+sudo chown -R root:shellless /etc/shellless/identity
+sudo chmod 0750 /etc/shellless/identity
+sudo chmod 0640 /etc/shellless/identity/host-key /etc/shellless/identity/receipt-key
+sudo install -o root -g shellless -m 0640 /etc/shellless/identity/host-key /etc/shellless/host-key
+sudo install -o root -g shellless -m 0640 /etc/shellless/identity/receipt-key /etc/shellless/receipt-key
+```
+
+Install the endpoint policy and identity files as `policy.json`, `host-key`,
+and `receipt-key`. Set ownership to `root:shellless` and private key modes to
+`0640`. Keep operator approval-signing keys off the agent. If using existing
+manual SSH enrollment, also install `client-key.pub` and distribute the host
+and receipt public keys to operators over an authenticated channel.
 
 Create `/var/lib/shellless` with ownership `shellless:shellless` and mode
 `0700`. Initialize the database once as the service account:
@@ -50,6 +62,35 @@ sudo systemctl status shellless-agent.service
 
 Verify enrollment by completing one approved uptime request and checking
 its receipt from the operator CLI.
+
+To pair a client using a one-time invitation, set `SHELLLESS_ENROLLMENT=true`
+in the root-owned environment file before starting the service. The endpoint
+ID defaults to the policy target. The unit writes the invitation to
+`/var/lib/shellless/enrollment-info` with mode `0600`; in Tailcat mode the route
+is in the separate `/var/lib/shellless/tailcat-address` file. Deliver these
+values using a separate authenticated channel. The invitation expires after
+ten minutes and is removed after pairing or expiry. Restart the service to
+create another invitation. The state database atomically consumes an
+invitation and records the client's SSH public key. Transport enrollment does
+not add operator or approver policy authority.
+
+If pairing commits on the endpoint but the client does not save its identity,
+list enrolled client fingerprints, revoke the orphaned key, and restart the
+service to issue a fresh invitation:
+
+```sh
+sudo /usr/local/libexec/shellless-agent -state /var/lib/shellless/state.db \
+  -list-enrolled-clients
+sudo /usr/local/libexec/shellless-agent -state /var/lib/shellless/state.db \
+  -revoke-client-fingerprint 'SHA256:CLIENT_FINGERPRINT'
+sudo systemctl restart shellless-agent.service
+```
+
+For direct TCP, configure `SHELLLESS_ENROLLMENT_LISTEN` on a private interface
+that the client can reach. For Tailcat, the unit exposes both the SSH listener
+port and enrollment port through the same Tailcat address; configure distinct
+ports using `SHELLLESS_LISTEN` and `SHELLLESS_ENROLLMENT_LISTEN`. The service
+defaults enrollment to disabled.
 
 On a disposable native Linux host, the release validation workflow runs
 `scripts/check-systemd-linux` against the verified artifacts. It installs

@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/thomas-j-evans/shellless/internal/protocol"
@@ -32,10 +34,16 @@ type Policy struct {
 }
 
 type Operation struct {
-	Operators []string `json:"operators"`
-	Approvers []string `json:"approvers"`
-	Quorum    int      `json:"quorum"`
-	Arguments []string `json:"arguments"`
+	Operators        []string `json:"operators"`
+	Approvers        []string `json:"approvers"`
+	Quorum           int      `json:"quorum"`
+	Arguments        []string `json:"arguments"`
+	Executable       string   `json:"executable,omitempty"`
+	RuntimeProfile   string   `json:"runtime_profile,omitempty"`
+	TimeoutSeconds   int      `json:"timeout_seconds,omitempty"`
+	OutputLimitBytes int      `json:"output_limit_bytes,omitempty"`
+	ReadOnlyPaths    []string `json:"read_only_paths,omitempty"`
+	ApprovalOverride bool     `json:"approval_override,omitempty"`
 }
 
 type Authorized struct {
@@ -71,14 +79,15 @@ func (p Policy) Authorize(request protocol.Submission, now time.Time) (Authorize
 	}
 	operation, ok := p.Operations[proposal.Operation]
 	if !ok || !slices.Contains(operation.Operators, proposal.Operator) ||
-		!slices.Equal(proposal.Arguments, operation.Arguments) {
+		!slices.Equal(proposal.Arguments, operation.Arguments) || !validOperation(operation) {
 		return Authorized{}, errors.New("operation or arguments denied by endpoint policy")
 	}
 	operator := p.Operators[proposal.Operator]
 	if err := request.Proposal.Verify(operator); err != nil {
 		return Authorized{}, fmt.Errorf("operator: %w", err)
 	}
-	if operation.Quorum < 1 || operation.Quorum > maxDecisions || len(request.Decisions) > maxDecisions {
+	if operation.Quorum < 1 || operation.Quorum > maxDecisions || len(request.Decisions) > maxDecisions ||
+		(operation.ApprovalOverride && operation.Quorum < 2) {
 		return Authorized{}, errors.New("invalid approval count or quorum")
 	}
 	proposalDigest, err := protocol.Digest(request.Proposal)
@@ -115,6 +124,44 @@ func (p Policy) Authorize(request protocol.Submission, now time.Time) (Authorize
 		return Authorized{}, errors.New("insufficient independent approvals")
 	}
 	return result, nil
+}
+
+func validOperation(operation Operation) bool {
+	if operation.Executable == "" {
+		return operation.RuntimeProfile == "" && operation.TimeoutSeconds == 0 &&
+			operation.OutputLimitBytes == 0 && len(operation.ReadOnlyPaths) == 0
+	}
+	if !strings.HasPrefix(operation.Executable, "/usr/") ||
+		!filepath.IsAbs(operation.Executable) || filepath.Clean(operation.Executable) != operation.Executable ||
+		operation.RuntimeProfile != "readonly-command" || operation.TimeoutSeconds < 1 ||
+		operation.TimeoutSeconds > 300 || operation.OutputLimitBytes < 1 || operation.OutputLimitBytes > 16<<10 {
+		return false
+	}
+	for _, path := range operation.ReadOnlyPaths {
+		if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" ||
+			pathOverlaps(path, "/proc") || pathOverlaps(path, "/sys") ||
+			pathOverlaps(path, "/dev") || pathOverlaps(path, "/run") ||
+			pathOverlaps(path, "/etc/shellless") || pathOverlaps(path, "/var/lib/shellless") {
+			return false
+		}
+	}
+	return true
+}
+
+func pathOverlaps(path, boundary string) bool {
+	within := func(child, parent string) bool {
+		rel, err := filepath.Rel(parent, child)
+		return err == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))))
+	}
+	return within(path, boundary) || within(boundary, path)
+}
+
+// ValidateOperation checks the policy-declared execution profile and bounds.
+func ValidateOperation(operation Operation) error {
+	if !validOperation(operation) || (operation.ApprovalOverride && operation.Quorum < 2) {
+		return errors.New("invalid policy operation or execution bounds")
+	}
+	return nil
 }
 
 func validID(id string) bool {

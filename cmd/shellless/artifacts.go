@@ -98,7 +98,7 @@ func decide(choice string, args []string) error {
 	operation, ok := policy.Operations[proposal.Body.Operation]
 	if !ok || !slices.Contains(operation.Approvers, *approver) ||
 		!slices.Contains(operation.Operators, proposal.Body.Operator) ||
-		!slices.Equal(operation.Arguments, proposal.Body.Arguments) {
+		!slices.Equal(operation.Arguments, proposal.Body.Arguments) || authorization.ValidateOperation(operation) != nil {
 		return errors.New("proposal or approver denied by policy")
 	}
 	key, err := localfiles.SigningKey(*keyPath)
@@ -122,17 +122,43 @@ func decide(choice string, args []string) error {
 }
 
 func inspect(args []string) error {
-	if len(args) != 1 {
-		return errors.New("usage: shellless inspect PROPOSAL")
+	flags := flag.NewFlagSet("inspect", flag.ContinueOnError)
+	policyPath := flags.String("policy", "", "endpoint policy snapshot for effective request details")
+	if err := flags.Parse(args); err != nil {
+		return err
 	}
-	proposal, digest, err := loadProposal(args[0])
+	if flags.NArg() != 1 {
+		return errors.New("usage: shellless inspect [-policy FILE] PROPOSAL")
+	}
+	proposal, digest, err := loadProposal(flags.Arg(0))
 	if err != nil {
 		return err
 	}
 	output := struct {
-		Digest   string            `json:"digest"`
-		Proposal protocol.Proposal `json:"proposal"`
-	}{fmt.Sprintf("%x", digest), proposal.Body}
+		Digest          string                   `json:"digest"`
+		Proposal        protocol.Proposal        `json:"proposal"`
+		PolicyDigest    string                   `json:"policy_digest,omitempty"`
+		EffectivePolicy *authorization.Operation `json:"effective_policy,omitempty"`
+	}{Digest: fmt.Sprintf("%x", digest), Proposal: proposal.Body}
+	if *policyPath != "" {
+		var policy authorization.Policy
+		if err := localfiles.LoadJSON(*policyPath, &policy); err != nil {
+			return err
+		}
+		policyDigest, err := policy.Digest()
+		if err != nil {
+			return err
+		}
+		if policyDigest != proposal.Body.Policy || policy.Realm != proposal.Body.Realm || policy.Target != proposal.Body.Target {
+			return errors.New("policy does not match the signed proposal")
+		}
+		operation, ok := policy.Operations[proposal.Body.Operation]
+		if !ok || !slices.Contains(operation.Operators, proposal.Body.Operator) ||
+			!slices.Equal(operation.Arguments, proposal.Body.Arguments) || authorization.ValidateOperation(operation) != nil {
+			return errors.New("proposal is outside the effective policy operation")
+		}
+		output.PolicyDigest, output.EffectivePolicy = policyDigest, &operation
+	}
 	encoder := json.NewEncoder(os.Stdout)
 	encoder.SetIndent("", "  ")
 	return encoder.Encode(output)

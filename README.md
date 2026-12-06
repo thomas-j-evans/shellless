@@ -3,8 +3,8 @@
 Shellless is a Go client and standalone Linux agent for approved remote
 administration over SSH.
 
-The Linux agent supports an approved uptime diagnostic and an optional
-confined, read-only htop session. Both use signed requests, independent
+The Linux agent supports policy-defined, approved read-only commands, a built-in
+uptime diagnostic, and an optional confined htop session. Requests use signed
 approvals, durable replay protection, and verified receipts.
 
 ## Build signed Linux artifacts
@@ -52,7 +52,9 @@ The agent does not need `sshd`.
 
 See the [Linux deployment guide](docs/deploy-linux.md) for service setup,
 upgrades, revocation, and recovery. The [security model](docs/security-model.md)
-describes the trust assumptions and execution limits.
+describes the trust assumptions and execution limits. See
+[policy defined commands](docs/policy-operations.md) for the read-only command
+profile and approval override fields.
 
 ## Try the authenticated probe
 
@@ -65,17 +67,89 @@ create an SSH `known_hosts` entry from the agent's trusted public key, using
 ./shellless-linux-amd64 -identity ./client-key -known-hosts ./known_hosts
 ```
 
+## Pair a client with a one-time invitation
+
+The agent can create its SSH host and receipt keys locally:
+
+```sh
+./shellless-agent-linux-amd64 -init-keys ./agent-identity
+```
+
+Set `policy.json` to the endpoint's initial policy, then create replay and
+enrollment state with that policy and receipt key:
+
+```sh
+./shellless-agent-linux-amd64 -init-state -policy policy.json \
+  -receipt-key ./agent-identity/receipt-key -state state.db
+```
+
+Run the agent with enrollment enabled and a private file for
+the one-time pairing information. The invitation expires after ten minutes;
+the state database stores only its hash and the enrolled client public key.
+The invitation file is removed when pairing completes or the invitation
+expires.
+
+```sh
+./shellless-agent-linux-amd64 \
+  -host-key ./agent-identity/host-key \
+  -receipt-key ./agent-identity/receipt-key \
+  -policy policy.json -state state.db \
+  -enable-enrollment -endpoint-id bazzite-test \
+  -enrollment-listen 127.0.0.1:2223 \
+  -enrollment-info-file ./agent-identity/enrollment-info
+```
+
+Set the enrollment listener to an address reachable over a private network for
+direct TCP. With embedded Tailcat, use distinct ports for `-listen` and
+`-enrollment-listen`, and retrieve the Tailcat route from
+`-tailcat-address-file`. Deliver the invitation and route over a separate
+authenticated channel.
+
+On the client, pass the invitation token to `enroll`. It generates the SSH
+private key on the client and creates a new output directory with that key,
+the agent's `known_hosts` entry, and the receipt public key:
+
+```sh
+./shellless-linux-amd64 enroll \
+  -invitation TOKEN \
+  -enrollment-address bazzite-test.example:2223 \
+  -address bazzite-test.example:2222 \
+  -output-dir ./bazzite-test
+```
+
+For Tailcat, add `-tailcat-address ROUTE`; keep `-enrollment-address` set to
+the enrollment port and `-address` set to the logical SSH host and port. The
+resulting `client-key` authenticates the transport. The bundle also contains
+`endpoint.json` with the endpoint ID and public key fingerprints. Enrollment
+does not grant an operator role or authorize an operation; operators and
+approvers still need the keys and policy assignments listed in the endpoint
+policy. The agent can list and revoke enrolled transport keys:
+
+```sh
+./shellless-agent-linux-amd64 -state state.db -list-enrolled-clients
+./shellless-agent-linux-amd64 -state state.db \
+  -revoke-client-fingerprint 'SHA256:CLIENT_FINGERPRINT'
+```
+
+Revocation applies to keys enrolled in the state database. If the agent also
+uses a static `-client-key` file, remove that key from the file and restart the
+agent. Host and receipt key rotation remain manual.
+
 ## Prepare an offline approval
 
 The operator and approver use distinct Ed25519 keys and a trusted copy of the
 endpoint's policy. The policy lists operations, exact argument vectors, eligible
-operator and approver IDs, and the quorum for each operation. Artifact signing
-keys should be provisioned separately from SSH transport keys.
+operator and approver IDs, and the quorum for each operation. A policy-defined
+command also names its absolute executable, read-only runtime profile, timeout,
+output limit, and optional read-only paths. These settings are included in the
+policy digest. For a policy exception, set `approval_override: true` and a
+quorum of at least two. Artifact signing keys should be provisioned separately
+from SSH transport keys.
 
 ```sh
 ./shellless-linux-amd64 propose -policy policy.json -key operator-key \
   -operator alice uptime > proposal.json
-./shellless-linux-amd64 inspect proposal.json
+./shellless-linux-amd64 inspect -policy policy.json proposal.json
 ./shellless-linux-amd64 approve -policy policy.json -key approver-key \
   -approver bob -digest INSPECTED_DIGEST proposal.json > approval.json
 ```
@@ -117,10 +191,13 @@ If the agent reserved the request and stopped before recording its outcome,
 the same request cannot run again. Keep the current database with the enrolled
 agent. Restoring stale state can discard replay and policy history.
 
-The current operation is `uptime` with an empty argument list. It reads
-`/proc/uptime` directly and returns the kernel's uptime and idle-time values
-in seconds. The [smoke check](scripts/check-diagnostic) exercises approval,
-rejection, and restart recovery using built Linux executables.
+The built-in `uptime` operation has an empty argument list and returns the
+kernel's uptime and idle-time values in seconds. A policy-defined command runs
+under the `readonly-command` profile: no shell, network, writeable host paths,
+capabilities, or subprocess creation. Bubblewrap and the syscall filter must
+be available. The Bazzite update diagnostic still needs to be selected and
+validated on the target workstation. The [smoke check](scripts/check-diagnostic)
+exercises approval, rejection, and restart recovery using built Linux executables.
 
 ## Connect through an external stream provider
 
@@ -141,6 +218,30 @@ For example, if a local connector forwards port 4400 to the agent enrolled as
 
 Use a provider that can run in the foreground. Shellless closes its pipes and
 terminates the provider process when the SSH connection ends.
+
+## Connect through embedded Tailcat
+
+The agent can embed Tailcat and expose its SSH listener through a Tailcat
+address. Start it with `-transport tailcat`; `-listen` supplies the TCP port
+used inside the tunnel. The agent prints the generated Tailcat address once to
+standard output. Deliver it to the client over a private channel. The address
+is a routing capability and does not replace SSH host-key verification.
+
+```sh
+./shellless-agent-linux-amd64 -transport tailcat -listen 127.0.0.1:2222 \
+  -host-key host-key -client-key client-key.pub
+```
+
+On the client, pass the Tailcat address with `-tailcat-address`. Keep
+`-address` set to the logical SSH host and port used by `known_hosts`.
+
+```sh
+./shellless-linux-amd64 -identity client-key -known-hosts known_hosts \
+  -address 127.0.0.1:2222 -tailcat-address TAILCAT_ADDRESS
+```
+
+Direct TCP remains the default. The Tailcat library is pinned in `go.mod` and
+is included in the release notice archive.
 
 ## Validate on an empty Linux filesystem
 
