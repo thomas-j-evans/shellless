@@ -43,9 +43,11 @@ Install the signed endpoint policy as `policy.json`, the policy authority's
 public key as `policy-authority.pub`, and the agent's `host-key` and
 `receipt-key`. The policy-signing private key stays offline. Set ownership to
 `root:shellless` and private key modes to `0640`. Keep operator
-approval-signing keys off the agent. If using existing manual SSH enrollment,
-also install `client-key.pub` and distribute the host, receipt, and policy
-authority public keys to operators over an authenticated channel.
+approval-signing keys off the agent. The static `client-key.pub` file is
+optional when enrollment state is present; the standard one-time enrollment
+flow below does not need a pre-created client key file. Distribute the host,
+receipt, and policy authority public keys to operators over an authenticated
+channel.
 
 Create `/var/lib/shellless` with ownership `shellless:shellless` and mode
 `0700`. Initialize the database once as the service account:
@@ -64,25 +66,31 @@ address and port in the root-owned `/etc/shellless/agent.env`. For an external
 connector leave the listener on loopback. Set `SHELLLESS_MONITOR=true` only
 after validating local confinement on the actual target.
 
+Before first start, set `SHELLLESS_ENROLLMENT=true` in the root-owned
+`/etc/shellless/agent.env` to create a one-time invitation. For Tailcat, also
+set `SHELLLESS_TRANSPORT=tailcat` and keep the SSH and enrollment listener ports
+distinct. The unit defaults enrollment to disabled.
+
 ```sh
 sudo systemctl daemon-reload
 sudo systemctl enable --now shellless-agent.service
 sudo systemctl status shellless-agent.service
 ```
 
-Verify enrollment by completing one approved uptime request and checking
-its receipt from the operator CLI.
-
-To pair a client using a one-time invitation, set `SHELLLESS_ENROLLMENT=true`
-in the root-owned environment file before starting the service. The endpoint
-ID defaults to the policy target. The unit writes the invitation to
+The endpoint ID defaults to the policy target. The unit writes the invitation to
 `/var/lib/shellless/enrollment-info` with mode `0600`; in Tailcat mode the route
 is in the separate `/var/lib/shellless/tailcat-address` file. Deliver these
 values using a separate authenticated channel. The invitation expires after
 ten minutes and is removed after pairing or expiry. Restart the service to
 create another invitation. The state database atomically consumes an
 invitation and records the client's SSH public key. Transport enrollment does
-not add operator or approver policy authority.
+not add operator or approver policy authority. After pairing, set
+`SHELLLESS_ENROLLMENT=false` and restart the service to close the enrollment
+listener. The enrolled client key remains authorized from the state database;
+the service can run without `/etc/shellless/client-key.pub`. Then verify the
+transport with the enrolled identity bundle. A policy-approved uptime request
+also requires the operator and approver signing keys assigned by the endpoint
+policy.
 
 If pairing commits on the endpoint but the client does not save its identity,
 list enrolled client fingerprints, revoke the orphaned key, and restart the
@@ -99,8 +107,7 @@ sudo systemctl restart shellless-agent.service
 For direct TCP, configure `SHELLLESS_ENROLLMENT_LISTEN` on a private interface
 that the client can reach. For Tailcat, the unit exposes both the SSH listener
 port and enrollment port through the same Tailcat address; configure distinct
-ports using `SHELLLESS_LISTEN` and `SHELLLESS_ENROLLMENT_LISTEN`. The service
-defaults enrollment to disabled.
+ports using `SHELLLESS_LISTEN` and `SHELLLESS_ENROLLMENT_LISTEN`.
 
 On a disposable native Linux host, the release validation workflow runs
 `scripts/check-systemd-linux` against the verified artifacts. It installs

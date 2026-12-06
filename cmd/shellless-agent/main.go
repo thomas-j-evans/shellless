@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -189,20 +190,9 @@ func main() {
 		log.Fatal(err)
 	}
 	var staticClientKey ssh.PublicKey
-	if *clientKey != "" {
-		data, err := os.ReadFile(*clientKey)
-		if err != nil {
-			if !(*enrollEnabled && os.IsNotExist(err)) {
-				log.Fatal(err)
-			}
-		} else {
-			var options []string
-			var rest []byte
-			staticClientKey, _, options, rest, err = ssh.ParseAuthorizedKey(data)
-			if err != nil || len(options) != 0 || len(rest) != 0 {
-				log.Fatal("client-key must contain exactly one unadorned SSH public key")
-			}
-		}
+	staticClientKey, err = loadStaticClientKey(*clientKey, state != nil)
+	if err != nil {
+		log.Fatal(err)
 	}
 	config := transport.ServerConfigWithKeyCheck(host, func(key ssh.PublicKey) bool {
 		if staticClientKey != nil && ssh.FingerprintSHA256(staticClientKey) == ssh.FingerprintSHA256(key) {
@@ -312,6 +302,24 @@ func main() {
 			_ = conn.Close()
 		}
 	}
+}
+
+func loadStaticClientKey(path string, hasEnrollmentState bool) (ssh.PublicKey, error) {
+	if path == "" {
+		return nil, nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if hasEnrollmentState && os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	key, _, options, rest, err := ssh.ParseAuthorizedKey(data)
+	if err != nil || len(options) != 0 || len(rest) != 0 {
+		return nil, errors.New("client-key must contain exactly one unadorned SSH public key")
+	}
+	return key, nil
 }
 
 func enableEnrollmentCheck(enabled bool, state *agent.State, endpointID, infoFile, receiptPath string) error {

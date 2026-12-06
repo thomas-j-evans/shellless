@@ -43,3 +43,19 @@ func TestInitializeKeysCreatesPrivateIdentityOnce(t *testing.T) {
 		t.Fatal("existing identity directory was replaced")
 	}
 }
+
+func TestLoadStaticClientKeyAllowsMissingFileWithEnrollmentState(t *testing.T) {
+	key, err := loadStaticClientKey(filepath.Join(t.TempDir(), "missing.pub"), true)
+	if err != nil {
+		t.Fatalf("missing optional static key with enrollment state: %v", err)
+	}
+	if key != nil {
+		t.Fatal("missing static key unexpectedly loaded")
+	}
+}
+
+func TestLoadStaticClientKeyRejectsMissingFileWithoutEnrollmentState(t *testing.T) {
+	if _, err := loadStaticClientKey(filepath.Join(t.TempDir(), "missing.pub"), false); err == nil {
+		t.Fatal("missing static client key accepted without enrollment state")
+	}
+}
