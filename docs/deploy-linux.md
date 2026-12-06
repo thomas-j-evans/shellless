@@ -132,14 +132,23 @@ key and policy fail closed. Keep the replay database and receipt identity
 intact.
 
 Host or receipt key rotation is a separate manual trust update. Preserve the
-state database, distribute the replacement public identity to every client,
-then restart with the new private key. For receipt-key rotation, record the
-first audit sequence signed by the new key and distribute that sequence and
-public key to auditors over an authenticated channel. `audit-verify` accepts
-repeatable `-receipt-key-from FIRST_SEQUENCE=PUBLIC_KEY_FILE` options so the
-chain remains verifiable across rotations. Retain every old public key and
-independent checkpoint needed for historical verification. Rotation does not
-reset the sequence or authorize a new trust key by itself.
+state database. For a host-key change, generate the replacement key on the
+agent, then distribute its public key to each client through an authenticated
+channel. Before restarting the agent, add a second `known_hosts` line for the
+same logical `-address` used by Shellless, retaining the old line during the
+change. The verifier accepts either explicitly trusted key for that address;
+unknown keys still fail. Restart with the replacement private key and verify
+the connection. After every client has moved successfully, remove the old
+line and securely retire the old private key. Keep the old key available during
+the rollout for rollback; never accept a key learned only from the network.
+
+For receipt-key rotation, record the first audit sequence signed by the new
+key and distribute that sequence and public key to auditors over an
+authenticated channel. `audit-verify` accepts repeatable
+`-receipt-key-from FIRST_SEQUENCE=PUBLIC_KEY_FILE` options so the chain remains
+verifiable across rotations. Retain every old public key and independent
+checkpoint needed for historical verification. Rotation does not reset the
+sequence or authorize a new trust key by itself.
 
 ## Recover state
 

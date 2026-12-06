@@ -71,6 +71,15 @@ creating replacement keys, updating the root-owned configuration, and
 distributing the new public identities to every client over an authenticated
 channel. Keep the endpoint state database and replay reservations intact.
 
+For host-key rotation, stage the replacement public key as an additional
+`known_hosts` entry for the same logical Shellless address on every client
+before restarting the agent. The SSH verifier accepts either key during this
+overlap, while unknown keys remain rejected. After clients confirm the new
+identity, remove the old entry and retire its private key. Keep a protected
+copy of the old private key until the rollout is confirmed so an interrupted
+change can be rolled back without weakening host verification. This staged
+procedure is documented; it still needs an end-to-end workstation rehearsal.
+
 ## Policy and freshness boundary
 
 The pairing flow does not distribute policy. An offline Ed25519 authority

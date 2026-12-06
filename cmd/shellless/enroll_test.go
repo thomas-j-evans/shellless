@@ -56,3 +56,43 @@ func TestWriteEnrollmentBundleIsRestrictiveAndDoesNotReplace(t *testing.T) {
 		t.Fatal("existing enrollment bundle was replaced")
 	}
 }
+
+func TestKnownHostsAllowsStagedHostKeyRotation(t *testing.T) {
+	oldSigner := newTestSSHSigner(t)
+	newSigner := newTestSSHSigner(t)
+	unknownSigner := newTestSSHSigner(t)
+	address := "agent.example:2222"
+	knownHostsFile := filepath.Join(t.TempDir(), "known_hosts")
+	data := knownhosts.Line([]string{address}, oldSigner.PublicKey()) + "\n" +
+		knownhosts.Line([]string{address}, newSigner.PublicKey()) + "\n"
+	if err := os.WriteFile(knownHostsFile, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	callback, err := knownhosts.New(knownHostsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, key := range map[string]ssh.PublicKey{
+		"old": oldSigner.PublicKey(), "new": newSigner.PublicKey(),
+	} {
+		if err := callback(address, &net.TCPAddr{}, key); err != nil {
+			t.Errorf("staged %s host key rejected: %v", name, err)
+		}
+	}
+	if err := callback(address, &net.TCPAddr{}, unknownSigner.PublicKey()); err == nil {
+		t.Fatal("untrusted host key was accepted")
+	}
+}
+
+func newTestSSHSigner(t *testing.T) ssh.Signer {
+	t.Helper()
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.NewSignerFromKey(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signer
+}

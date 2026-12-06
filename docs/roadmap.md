@@ -31,9 +31,11 @@ by SSH authentication passes an end-to-end test. Client listing and transport
 key revocation are available from the agent CLI. Offline signed policy and
 documented lost-response recovery are implemented. Policy-authority rotation
 is bound to persisted key identity and requires a policy epoch increase.
-Host-key rotation and operational key recovery remain open. `audit-verify` now
-supports receipt-key rotation through independently supplied sequence
-transitions; target-side rotation rehearsal and security review remain open.
+Host-key rotation now has a documented staged known_hosts overlap procedure
+and a regression test; workstation rehearsal and operational key recovery
+remain open. `audit-verify` supports receipt-key rotation through independently
+supplied sequence transitions; target-side rotation rehearsal and security
+review remain open.
 See the
 [implementation plan](luna-implementation-plan.md).
 
