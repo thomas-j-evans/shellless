@@ -9,6 +9,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
+	"strconv"
+	"strings"
 
 	"github.com/thomas-j-evans/shellless/internal/protocol"
 )
@@ -45,14 +48,19 @@ func auditCheckpoint(args []string) error {
 func auditVerify(args []string) error {
 	flags := flag.NewFlagSet("audit-verify", flag.ContinueOnError)
 	receiptPath := flags.String("receipt-key", "", "trusted agent receipt public key")
+	var rotations []string
+	flags.Func("receipt-key-from", "FIRST_SEQUENCE=PUBLIC_KEY_FILE for a trusted receipt-key rotation (repeatable)", func(value string) error {
+		rotations = append(rotations, value)
+		return nil
+	})
 	checkpointPath := flags.String("checkpoint", "", "independently retained signed audit-link checkpoint")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if *receiptPath == "" || flags.NArg() != 1 {
-		return errors.New("usage: shellless audit-verify -receipt-key PUBLIC_KEY [-checkpoint LINK] AUDIT_BUNDLE")
+		return errors.New("usage: shellless audit-verify -receipt-key INITIAL_PUBLIC_KEY [-receipt-key-from FIRST_SEQUENCE=PUBLIC_KEY_FILE ...] [-checkpoint LINK] AUDIT_BUNDLE")
 	}
-	key, err := loadReceiptKey(*receiptPath)
+	keys, err := loadAuditKeySchedule(*receiptPath, rotations)
 	if err != nil {
 		return err
 	}
@@ -62,7 +70,7 @@ func auditVerify(args []string) error {
 		if err := loadAuditJSON(*checkpointPath, &anchor, 64<<10); err != nil {
 			return err
 		}
-		if err := validateAuditLink(anchor, key); err != nil {
+		if err := validateAuditLinkWithKeys(anchor, keys); err != nil {
 			return fmt.Errorf("checkpoint: %w", err)
 		}
 		checkpoint = &anchor
@@ -71,7 +79,7 @@ func auditVerify(args []string) error {
 	if err != nil {
 		return err
 	}
-	verified, sequence, err := verifyAuditBundle(bundle, checkpoint, key)
+	verified, sequence, err := verifyAuditBundleWithKeys(bundle, checkpoint, keys)
 	if err != nil {
 		return err
 	}
@@ -80,10 +88,18 @@ func auditVerify(args []string) error {
 }
 
 func verifyAuditLink(link protocol.Signed[protocol.AuditLink], receipt protocol.Signed[protocol.Receipt], key ed25519.PublicKey) error {
+	return verifyAuditLinkWithKeys(link, receipt, singleAuditKey(key))
+}
+
+func verifyAuditLinkWithKeys(link protocol.Signed[protocol.AuditLink], receipt protocol.Signed[protocol.Receipt], keys auditKeySchedule) error {
+	key, ok := keys.keyFor(link.Body.Sequence)
+	if !ok {
+		return errors.New("no trusted receipt key is configured for this audit sequence")
+	}
 	if err := receipt.Verify(key); err != nil {
 		return fmt.Errorf("receipt: %w", err)
 	}
-	if err := validateAuditLink(link, key); err != nil {
+	if err := validateAuditLinkWithKeys(link, keys); err != nil {
 		return err
 	}
 	digest, err := protocol.Digest(receipt)
@@ -97,6 +113,14 @@ func verifyAuditLink(link protocol.Signed[protocol.AuditLink], receipt protocol.
 }
 
 func validateAuditLink(link protocol.Signed[protocol.AuditLink], key ed25519.PublicKey) error {
+	return validateAuditLinkWithKeys(link, singleAuditKey(key))
+}
+
+func validateAuditLinkWithKeys(link protocol.Signed[protocol.AuditLink], keys auditKeySchedule) error {
+	key, ok := keys.keyFor(link.Body.Sequence)
+	if !ok {
+		return errors.New("no trusted receipt key is configured for this audit sequence")
+	}
 	if err := link.Verify(key); err != nil {
 		return err
 	}
@@ -109,13 +133,17 @@ func validateAuditLink(link protocol.Signed[protocol.AuditLink], key ed25519.Pub
 }
 
 func verifyAuditBundle(bundle protocol.AuditBundle, checkpoint *protocol.Signed[protocol.AuditLink], key ed25519.PublicKey) (int, uint64, error) {
+	return verifyAuditBundleWithKeys(bundle, checkpoint, singleAuditKey(key))
+}
+
+func verifyAuditBundleWithKeys(bundle protocol.AuditBundle, checkpoint *protocol.Signed[protocol.AuditLink], keys auditKeySchedule) (int, uint64, error) {
 	if bundle.Version != protocol.AuditBundleVersion || len(bundle.Entries) == 0 || bundle.Checkpoint == nil {
 		return 0, 0, errors.New("audit bundle is empty, unsupported or missing its checkpoint")
 	}
 	links := make([][32]byte, len(bundle.Entries))
 	var realm, target string
 	for i, entry := range bundle.Entries {
-		if err := verifyAuditLink(entry.Link, entry.Receipt, key); err != nil {
+		if err := verifyAuditLinkWithKeys(entry.Link, entry.Receipt, keys); err != nil {
 			return 0, 0, fmt.Errorf("audit entry %d: %w", i, err)
 		}
 		if i == 0 {
@@ -133,7 +161,7 @@ func verifyAuditBundle(bundle protocol.AuditBundle, checkpoint *protocol.Signed[
 		}
 	}
 	last := bundle.Entries[len(bundle.Entries)-1].Link
-	if err := validateAuditLink(*bundle.Checkpoint, key); err != nil {
+	if err := validateAuditLinkWithKeys(*bundle.Checkpoint, keys); err != nil {
 		return 0, 0, fmt.Errorf("bundle checkpoint: %w", err)
 	}
 	checkpointDigest, err := protocol.Digest(*bundle.Checkpoint)
@@ -151,7 +179,7 @@ func verifyAuditBundle(bundle protocol.AuditBundle, checkpoint *protocol.Signed[
 		if checkpoint.Body.Realm != realm || checkpoint.Body.Target != target {
 			return 0, 0, errors.New("retained checkpoint belongs to another endpoint")
 		}
-		if err := validateAuditLink(*checkpoint, key); err != nil {
+		if err := validateAuditLinkWithKeys(*checkpoint, keys); err != nil {
 			return 0, 0, fmt.Errorf("retained checkpoint: %w", err)
 		}
 		priorSequence = checkpoint.Body.Sequence
@@ -242,4 +270,64 @@ func readAuditFile(path string, limit int64) ([]byte, error) {
 		return nil, errors.New("audit artifact exceeds size limit")
 	}
 	return data, nil
+}
+
+type auditKeyTransition struct {
+	first uint64
+	key   ed25519.PublicKey
+}
+
+type auditKeySchedule struct {
+	initial     ed25519.PublicKey
+	transitions []auditKeyTransition
+}
+
+func singleAuditKey(key ed25519.PublicKey) auditKeySchedule {
+	return auditKeySchedule{initial: key}
+}
+
+func (s auditKeySchedule) keyFor(sequence uint64) (ed25519.PublicKey, bool) {
+	if len(s.initial) != ed25519.PublicKeySize || sequence == 0 {
+		return nil, false
+	}
+	key := s.initial
+	for _, transition := range s.transitions {
+		if sequence < transition.first {
+			break
+		}
+		key = transition.key
+	}
+	return key, true
+}
+
+func loadAuditKeySchedule(initialPath string, rotations []string) (auditKeySchedule, error) {
+	initial, err := loadReceiptKey(initialPath)
+	if err != nil {
+		return auditKeySchedule{}, err
+	}
+	schedule := singleAuditKey(initial)
+	seen := map[uint64]bool{}
+	for _, rotation := range rotations {
+		sequenceText, keyPath, ok := strings.Cut(rotation, "=")
+		if !ok || sequenceText == "" || keyPath == "" {
+			return auditKeySchedule{}, fmt.Errorf("invalid receipt-key-from %q: expected FIRST_SEQUENCE=PUBLIC_KEY_FILE", rotation)
+		}
+		sequence, err := strconv.ParseUint(sequenceText, 10, 64)
+		if err != nil || sequence < 2 {
+			return auditKeySchedule{}, fmt.Errorf("invalid receipt-key-from sequence %q: must be at least 2", sequenceText)
+		}
+		if seen[sequence] {
+			return auditKeySchedule{}, fmt.Errorf("duplicate receipt-key-from sequence %d", sequence)
+		}
+		seen[sequence] = true
+		key, err := loadReceiptKey(keyPath)
+		if err != nil {
+			return auditKeySchedule{}, fmt.Errorf("receipt key from sequence %d: %w", sequence, err)
+		}
+		schedule.transitions = append(schedule.transitions, auditKeyTransition{first: sequence, key: key})
+	}
+	sort.Slice(schedule.transitions, func(i, j int) bool {
+		return schedule.transitions[i].first < schedule.transitions[j].first
+	})
+	return schedule, nil
 }

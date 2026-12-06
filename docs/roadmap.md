@@ -31,7 +31,10 @@ by SSH authentication passes an end-to-end test. Client listing and transport
 key revocation are available from the agent CLI. Offline signed policy and
 documented lost-response recovery are implemented. Policy-authority rotation
 is bound to persisted key identity and requires a policy epoch increase.
-Host/receipt key rotation and security review remain open; see the
+Host-key rotation and operational key recovery remain open. `audit-verify` now
+supports receipt-key rotation through independently supplied sequence
+transitions; target-side rotation rehearsal and security review remain open.
+See the
 [implementation plan](luna-implementation-plan.md).
 
 - Add an enrollment flow that creates agent and client identities and binds
@@ -113,8 +116,8 @@ following additional gaps:
   enrolled with a single-use invitation and client keys can be revoked.
   Policies are signed offline and checked against a separately provisioned
   Ed25519 authority key; epoch, expiry, and persisted authority identity reject
-  some stale-policy and same-epoch key replacement cases. Host/receipt key
-  rotation, automated signing-key provisioning,
+  some stale-policy and same-epoch key replacement cases. Automated signing-key
+  provisioning,
   certificate chains, remote policy updates, signed revocation metadata, and
   freshness against restoration of both stale policy and stale state remain
   open. Policy-authority rotation is supported by replacing the offline

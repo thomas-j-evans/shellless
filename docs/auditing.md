@@ -51,6 +51,23 @@ checkpoint.
 
 The chain begins with the first result finalized by a version carrying audit
 links. Previously retained v1 receipts remain readable from request replay
-state, but are not retroactively inserted into the signed chain. Receipt key
-rotation also starts a new trust relationship and requires a separately
-recorded migration/checkpoint procedure before it is supported.
+state, but are not retroactively inserted into the signed chain.
+
+For a receipt-key rotation, retain each old public key and record the first
+audit sequence signed by each replacement key through an authenticated
+channel. Give the verifier the original key and every transition:
+
+```sh
+shellless audit-verify -receipt-key receipt-key-initial.pub \
+  -receipt-key-from 125=receipt-key-rotated.pub \
+  -checkpoint audit-checkpoint.json audit-bundle.json
+```
+
+Each `-receipt-key-from` value is `FIRST_SEQUENCE=PUBLIC_KEY_FILE`; the flag
+can be repeated for later rotations. The verifier checks receipts and links
+with the key assigned to their sequence, while preserving one hash chain
+across key changes. The transition sequence and public key are trust inputs:
+obtain and retain them independently, not from the audit bundle being checked.
+An incorrect or missing transition fails signature verification. Key rotation
+does not reset the sequence or chain. Keep a checkpoint across the rotation
+and retain all old public keys needed to verify older records.

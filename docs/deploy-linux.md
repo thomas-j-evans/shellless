@@ -133,9 +133,13 @@ intact.
 
 Host or receipt key rotation is a separate manual trust update. Preserve the
 state database, distribute the replacement public identity to every client,
-then restart with the new private key. A receipt-key change also begins a new
-audit verification trust period; retain the old public key and checkpoint for
-older records.
+then restart with the new private key. For receipt-key rotation, record the
+first audit sequence signed by the new key and distribute that sequence and
+public key to auditors over an authenticated channel. `audit-verify` accepts
+repeatable `-receipt-key-from FIRST_SEQUENCE=PUBLIC_KEY_FILE` options so the
+chain remains verifiable across rotations. Retain every old public key and
+independent checkpoint needed for historical verification. Rotation does not
+reset the sequence or authorize a new trust key by itself.
 
 ## Recover state
 
