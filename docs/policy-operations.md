@@ -1,14 +1,15 @@
 # Policy defined commands
 
 Every operation is selected by the endpoint's locally provisioned policy and
-requires its configured approval quorum. `arguments` is the default exact
-argument vector. An operation can set `approval_override` to permit a bounded
-alternate vector after at least two independent approvers approve the exact
-proposal. If `argument_overrides` is present, it narrows the alternate vectors
-to that explicit set; omit it to let approvers authorize any vector within the
-agent's fixed size and byte bounds. Approvers see the full vector and whether
-it differs from the default. Overrides do not change executable identity or
-runtime limits.
+requires its configured approval quorum. `executable` and `arguments` are the
+default command. An operation can set `approval_override` to let approvers
+authorize an alternate executable, argument vector, or both. Overrides require
+at least two independent approvers, who sign the exact proposal. If
+`executable_overrides` or `argument_overrides` is present, it narrows that
+dimension to the listed alternatives; omit either list to let approvers select
+any valid path or bounded vector. The policy's read-only paths and runtime
+limits remain fixed for the operation. Approvers see the effective executable,
+full argument vector, and which values differ from the defaults.
 
 For a policy-defined read-only command, set these additional operation fields:
 
@@ -19,6 +20,7 @@ For a policy-defined read-only command, set these additional operation fields:
   "quorum": 2,
   "arguments": ["^PRETTY_NAME=", "/usr/lib/os-release"],
   "argument_overrides": [["^ID=", "/usr/lib/os-release"]],
+  "executable_overrides": ["/usr/bin/sed"],
   "executable": "/usr/bin/grep",
   "runtime_profile": "readonly-command",
   "timeout_seconds": 5,
@@ -36,11 +38,22 @@ shellless propose -arguments-json '["^ID=", "/usr/lib/os-release"]' \
   -key operator -operator alice grep-os-release
 ```
 
-If `-arguments-json` is omitted, the policy's default vector is used. When
-`approval_override` is enabled and `argument_overrides` is omitted, any bounded
-vector can be proposed; the configured approval quorum must sign that exact
-request. When the policy lists `argument_overrides`, only the default and those
-listed vectors are available.
+To select an approved alternate executable as well, include `-executable`:
+
+```sh
+shellless propose -executable /usr/bin/sed \
+  -arguments-json '["-n", "/^ID=/p", "/usr/lib/os-release"]' \
+  -policy policy.json -policy-authority-key policy-authority.pub \
+  -key operator -operator alice grep-os-release
+```
+
+If `-executable` or `-arguments-json` is omitted, the policy default is used.
+When `approval_override` is enabled and `executable_overrides` is omitted, an
+alternate absolute executable path can be proposed; the agent validates that
+it is a canonical executable outside reserved paths, and the configured
+approval quorum must sign that exact request. When the policy lists
+`executable_overrides`, only the default and those listed paths are available.
+Argument overrides follow the same pattern, with bounded vectors.
 
 Place that object under the operation's name in the policy `operations` map.
 `arguments` is an exact vector; Shellless never concatenates it into a command
@@ -53,8 +66,9 @@ must be absolute, canonical, existing paths and cannot expose `/proc`, `/sys`,
 and the syscall filter must establish the confinement or execution fails
 closed.
 
-The policy digest binds the executable, exact arguments, profile, limits,
-paths, operator and approver assignments, and quorum. Use `shellless inspect`
+The proposal signature binds the selected executable and exact arguments. The
+policy digest binds the defaults, permitted override paths/vectors, profile,
+limits, read-only paths, operator and approver assignments, and quorum. Use `shellless inspect`
 with both the signed policy and trusted authority key before approving to
 display these effective settings. A proposal or policy change after inspection
 produces a different digest and invalidates the approval.
@@ -70,7 +84,8 @@ shellless policy-sign -policy policy-source.json -key policy-authority \
 ```
 
 This generic profile is not an interactive shell. It denies network access,
-host filesystem writes, capabilities, and subprocess creation. Some system
+host filesystem writes, capabilities, and subprocess creation regardless of
+which policy-authorized executable is approved. Some system
 administration tools depend on a service socket or helper process and therefore
 will not work in this profile. The Bazzite update diagnostic is deferred until
 the specific update error and safe read-only evidence can be identified on the

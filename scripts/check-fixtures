@@ -30,6 +30,7 @@ policy = {
 policy["operations"]["grep-os-release"] = {
     "operators": ["alice"], "approvers": ["bob", "carol"], "quorum": 2,
     "arguments": ["^PRETTY_NAME=", "/usr/lib/os-release"],
+    "executable_overrides": ["/usr/bin/sed"],
     "executable": os.environ.get("SHELLLESS_CHECK_EXECUTABLE", "/usr/bin/grep"),
     "runtime_profile": "readonly-command",
     "timeout_seconds": 5, "output_limit_bytes": 2048,

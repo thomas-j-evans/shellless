@@ -16,7 +16,8 @@ decisions with independently enrolled Ed25519 keys.
   band, and its SHA-256 identifier is stored with the enrolled SSH client key
   in one SQLite transaction. Pairing does not enroll operator or approver
   signing keys and does not change endpoint policy.
-- An execution proposal binds the endpoint, operation, arguments, expiry,
+- An execution proposal binds the endpoint, operation, effective executable,
+  arguments, expiry,
   policy digest, and request ID. The agent checks the currently loaded
   endpoint policy and requires a quorum of distinct eligible approval keys
   over the exact signed proposal. A supplied signed rejection denies the
@@ -66,7 +67,9 @@ The built-in uptime operation reads a fixed procfs path in the agent process.
 Policy can also define a `readonly-command` operation with a policy-selected
 absolute executable, an exact argument vector, explicit read-only path
 mounts, a timeout up to 300 seconds, and a separate stdout/stderr limit up to
-16 KiB. The command runs without a shell, environment, network, writeable host
+16 KiB. A two-approver policy exception may select another valid executable
+and argv; inspection shows the effective executable and exact arguments. The
+command runs without a shell, environment, network, writeable host
 filesystem, capabilities, or subprocess creation. Bubblewrap and the syscall
 filter are required; inability to establish confinement fails closed. The
 policy digest binds all of these settings, and the signed proposal and
@@ -75,12 +78,14 @@ key to `shellless inspect` to show the effective operation settings before
 approval.
 
 An operation marked `approval_override` requires a quorum of at least two
-distinct approver keys. If `argument_overrides` is omitted from the signed
-policy, any bounded argument vector may be proposed; the approvers authorize
-that exact vector. If the field is present, only its listed vectors are
-available as exceptions. Inspection marks when a proposal differs from the
-default. This represents a policy-authorized exception; the executable,
-runtime profile, and confinement limits cannot be overridden. The optional
+distinct approver keys. If `argument_overrides` or `executable_overrides` is
+omitted from the signed policy, any bounded argument vector or valid
+executable path may be proposed; the approvers authorize those exact values.
+If either field is present, only its listed alternatives are available.
+Inspection marks each value that differs from the default. The operation's
+read-only paths, runtime profile and limits remain policy-bound; the agent
+continues enforcing filesystem, network, privilege, subprocess, output, and
+duration constraints regardless of the approved command. The optional
 monitor opens a PTY for fixed read-only htop arguments, with a time limit,
 terminal output limit, separate PID and network namespaces, and a seccomp
 allowlist. It sees its namespace process list and selected host aggregate

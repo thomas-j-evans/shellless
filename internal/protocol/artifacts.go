@@ -10,16 +10,18 @@ import (
 // Proposal describes an operation identified and configured by endpoint policy.
 // All timestamps are integer Unix seconds.
 type Proposal struct {
-	Version   int      `json:"version"`
-	ID        string   `json:"id"`
-	Realm     string   `json:"realm"`
-	Target    string   `json:"target"`
-	Operator  string   `json:"operator"`
-	Policy    string   `json:"policy"`
-	Operation string   `json:"operation"`
-	Arguments []string `json:"arguments"`
-	IssuedAt  int64    `json:"issued_at"`
-	ExpiresAt int64    `json:"expires_at"`
+	Version   int    `json:"version"`
+	ID        string `json:"id"`
+	Realm     string `json:"realm"`
+	Target    string `json:"target"`
+	Operator  string `json:"operator"`
+	Policy    string `json:"policy"`
+	Operation string `json:"operation"`
+	// Empty selects the operation's policy executable; a nonempty value is an approved alternate.
+	Executable string   `json:"executable,omitempty"`
+	Arguments  []string `json:"arguments"`
+	IssuedAt   int64    `json:"issued_at"`
+	ExpiresAt  int64    `json:"expires_at"`
 }
 
 func (Proposal) kind() string { return "proposal" }

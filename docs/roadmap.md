@@ -59,17 +59,18 @@ See the
 ## 3. Make policy and approvals govern execution
 
 Policy-defined read-only commands are implemented with signed policy binding,
-explicit argv, a required quorum, and a bounded runtime profile. A policy may
-require a two-approver quorum for any bounded argv override, or narrow the
-override to explicitly enumerated vectors. The system-specific Bazzite
+explicit executable and argv, a required quorum, and a bounded runtime profile.
+A policy may require a two-approver quorum for alternate executable paths and
+bounded argv, or narrow each override to explicitly enumerated alternatives.
+The agent still enforces the read-only runtime boundary. The system-specific Bazzite
 diagnostic and target validation remain open; see the
 [implementation plan](luna-implementation-plan.md).
 
 - Remove hard-coded operation restrictions from the agent implementation.
 - Let endpoint policy define permitted operations, argument constraints,
   operators, approvers, approval quorum, and expiry.
-- Allow policy to require approval for any operation and to define when an
-  approval can override a default restriction.
+- Allow policy to require approval for any operation and to define which
+  default executable or argument restrictions approvers can override.
 - Keep execution structured and auditable; approvals must bind to the exact
   operation, arguments, target, policy version, and expiry.
 - Preserve fail-closed behavior when policy or approval requirements are not

@@ -22,12 +22,13 @@ func propose(args []string) error {
 	authorityPath := flags.String("policy-authority-key", "", "trusted policy authority Ed25519 public key")
 	keyPath := flags.String("key", "", "operator Ed25519 private key")
 	operator := flags.String("operator", "", "operator ID")
+	executable := flags.String("executable", "", "explicit approval-authorized executable override")
 	argumentsJSON := flags.String("arguments-json", "", "explicit JSON string array for an approval-authorized argument override")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if *operator == "" || *keyPath == "" || *policyPath == "" || *authorityPath == "" || flags.NArg() != 1 {
-		return errors.New("usage: shellless propose [-arguments-json JSON_ARRAY] -policy SIGNED_FILE -policy-authority-key PUBLIC_KEY -key PRIVATE_KEY -operator ID OPERATION")
+		return errors.New("usage: shellless propose [-executable PATH] [-arguments-json JSON_ARRAY] -policy SIGNED_FILE -policy-authority-key PUBLIC_KEY -key PRIVATE_KEY -operator ID OPERATION")
 	}
 	policy, err := localfiles.LoadSignedPolicy(*policyPath, *authorityPath)
 	if err != nil {
@@ -52,8 +53,8 @@ func propose(args []string) error {
 		}
 		requestArguments = decoded
 	}
-	if !authorization.AllowsArguments(operation, requestArguments) {
-		return errors.New("argument vector is not permitted by endpoint policy")
+	if !authorization.AllowsArguments(operation, requestArguments) || !authorization.AllowsExecutable(operation, *executable) {
+		return errors.New("executable or argument vector is not permitted by endpoint policy")
 	}
 	digest, err := policy.Digest()
 	if err != nil {
@@ -66,7 +67,7 @@ func propose(args []string) error {
 	now := time.Now()
 	proposal, err := (protocol.Proposal{
 		Version: protocol.Version, ID: id, Realm: policy.Realm, Target: policy.Target,
-		Operator: *operator, Policy: digest, Operation: flags.Arg(0), Arguments: requestArguments,
+		Operator: *operator, Policy: digest, Operation: flags.Arg(0), Executable: *executable, Arguments: requestArguments,
 		IssuedAt: now.Unix(), ExpiresAt: now.Add(2 * time.Minute).Unix(),
 	}).Sign(key)
 	if err != nil {
@@ -112,7 +113,8 @@ func decide(choice string, args []string) error {
 	operation, ok := policy.Operations[proposal.Body.Operation]
 	if !ok || !slices.Contains(operation.Approvers, *approver) ||
 		!slices.Contains(operation.Operators, proposal.Body.Operator) ||
-		!authorization.AllowsArguments(operation, proposal.Body.Arguments) || authorization.ValidateOperation(operation) != nil {
+		!authorization.AllowsArguments(operation, proposal.Body.Arguments) ||
+		!authorization.AllowsExecutable(operation, proposal.Body.Executable) || authorization.ValidateOperation(operation) != nil {
 		return errors.New("proposal or approver denied by policy")
 	}
 	key, err := localfiles.SigningKey(*keyPath)
@@ -150,11 +152,13 @@ func inspect(args []string) error {
 		return err
 	}
 	output := struct {
-		Digest          string                   `json:"digest"`
-		Proposal        protocol.Proposal        `json:"proposal"`
-		PolicyDigest    string                   `json:"policy_digest,omitempty"`
-		EffectivePolicy *authorization.Operation `json:"effective_policy,omitempty"`
-		UsesOverride    bool                     `json:"uses_argument_override,omitempty"`
+		Digest                 string                   `json:"digest"`
+		Proposal               protocol.Proposal        `json:"proposal"`
+		PolicyDigest           string                   `json:"policy_digest,omitempty"`
+		EffectivePolicy        *authorization.Operation `json:"effective_policy,omitempty"`
+		EffectiveExecutable    string                   `json:"effective_executable,omitempty"`
+		UsesOverride           bool                     `json:"uses_argument_override,omitempty"`
+		UsesExecutableOverride bool                     `json:"uses_executable_override,omitempty"`
 	}{Digest: fmt.Sprintf("%x", digest), Proposal: proposal.Body}
 	if *policyPath != "" || *authorityPath != "" {
 		if *policyPath == "" || *authorityPath == "" {
@@ -173,11 +177,17 @@ func inspect(args []string) error {
 		}
 		operation, ok := policy.Operations[proposal.Body.Operation]
 		if !ok || !slices.Contains(operation.Operators, proposal.Body.Operator) ||
-			!authorization.AllowsArguments(operation, proposal.Body.Arguments) || authorization.ValidateOperation(operation) != nil {
+			!authorization.AllowsArguments(operation, proposal.Body.Arguments) ||
+			!authorization.AllowsExecutable(operation, proposal.Body.Executable) || authorization.ValidateOperation(operation) != nil {
 			return errors.New("proposal is outside the effective policy operation")
 		}
 		output.PolicyDigest, output.EffectivePolicy = policyDigest, &operation
+		output.EffectiveExecutable = operation.Executable
+		if proposal.Body.Executable != "" {
+			output.EffectiveExecutable = proposal.Body.Executable
+		}
 		output.UsesOverride = !slices.Equal(operation.Arguments, proposal.Body.Arguments)
+		output.UsesExecutableOverride = proposal.Body.Executable != "" && proposal.Body.Executable != operation.Executable
 	}
 	encoder := json.NewEncoder(os.Stdout)
 	encoder.SetIndent("", "  ")

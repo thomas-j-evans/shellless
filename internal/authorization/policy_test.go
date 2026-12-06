@@ -122,7 +122,8 @@ func TestPolicyCommandRuntimeAndExceptionQuorum(t *testing.T) {
 	base := Operation{
 		Operators: []string{"operator"}, Approvers: []string{"a", "b"}, Quorum: 2,
 		Arguments: []string{"status"}, ArgumentOverrides: [][]string{{"refresh", "--force"}},
-		Executable: "/usr/bin/rpm-ostree", RuntimeProfile: "readonly-command",
+		ExecutableOverrides: []string{"/usr/bin/systemctl"},
+		Executable:          "/usr/bin/rpm-ostree", RuntimeProfile: "readonly-command",
 		TimeoutSeconds: 30, OutputLimitBytes: 8192, ReadOnlyPaths: []string{"/ostree/deploy"},
 		ApprovalOverride: true,
 	}
@@ -134,10 +135,18 @@ func TestPolicyCommandRuntimeAndExceptionQuorum(t *testing.T) {
 	if !validOperation(external) {
 		t.Fatal("policy-defined executable outside /usr was rejected")
 	}
+	if !AllowsExecutable(base, base.Executable) || !AllowsExecutable(base, "/usr/bin/systemctl") ||
+		AllowsExecutable(base, "/usr/bin/cat") {
+		t.Fatal("listed executable alternatives were not enforced")
+	}
 	flexible := base
 	flexible.ArgumentOverrides = nil
+	flexible.ExecutableOverrides = nil
 	if !validOperation(flexible) || !AllowsArguments(flexible, []string{"refresh", "--force", "--yes"}) {
 		t.Fatal("unlisted bounded argv was rejected despite policy-enabled approval override")
+	}
+	if !AllowsExecutable(flexible, "/usr/bin/systemctl") || AllowsExecutable(flexible, "/tmp/unsafe") {
+		t.Fatal("approval override did not allow only valid executable paths")
 	}
 	if AllowsArguments(flexible, []string{strings.Repeat("x", maxArgumentBytes+1)}) ||
 		AllowsArguments(flexible, []string{"bad\x00arg"}) {
@@ -158,6 +167,15 @@ func TestPolicyCommandRuntimeAndExceptionQuorum(t *testing.T) {
 		{"exception without quorum", func(op *Operation) { op.Quorum = 1 }},
 		{"override without exception marker", func(op *Operation) { op.ApprovalOverride = false }},
 		{"NUL in override argument", func(op *Operation) { op.ArgumentOverrides = [][]string{{"bad\x00arg"}} }},
+		{"executable override without exception marker", func(op *Operation) {
+			op.ApprovalOverride = false
+			op.ExecutableOverrides = []string{"/usr/bin/systemctl"}
+		}},
+		{"executable override path in temp", func(op *Operation) { op.ExecutableOverrides = []string{"/tmp/tool"} }},
+		{"overlong executable override", func(op *Operation) {
+			op.ExecutableOverrides = []string{"/usr/bin/" + strings.Repeat("x", maxExecutablePathBytes)}
+		}},
+		{"too many executable overrides", func(op *Operation) { op.ExecutableOverrides = make([]string, maxExecutableOverrideSet+1) }},
 	} {
 		t.Run(mutate.name, func(t *testing.T) {
 			op := base
@@ -209,8 +227,9 @@ func TestApprovalOverrideNeedsConfiguredQuorum(t *testing.T) {
 	}
 	proposalBody := protocol.Proposal{
 		Version: protocol.Version, ID: "0123456789abcdef0123456789abcdef", Realm: "lab", Target: "host",
-		Operator: "alice", Policy: policyDigest, Operation: "rpm-ostree", Arguments: []string{"refresh", "--force"},
-		IssuedAt: 990, ExpiresAt: 1010,
+		Operator: "alice", Policy: policyDigest, Operation: "rpm-ostree", Executable: "/usr/bin/systemctl",
+		Arguments: []string{"refresh", "--force"},
+		IssuedAt:  990, ExpiresAt: 1010,
 	}
 	proposal, err := proposalBody.Sign(operatorPrivate)
 	if err != nil {
@@ -262,6 +281,46 @@ func TestApprovalOverrideNeedsConfiguredQuorum(t *testing.T) {
 	if _, err := policy.Authorize(mutated, now); err != nil {
 		t.Fatalf("second exact proposal with approval quorum was denied: %v", err)
 	}
+
+	proposalBody.Arguments = []string{"status"}
+	proposalBody.Executable = "/usr/bin/cat"
+	changedExecutable, err := proposalBody.Sign(operatorPrivate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changedExecutableDigest, err := protocol.Digest(changedExecutable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changedExecutableRequest := protocol.Submission{Proposal: changedExecutable, Decisions: []protocol.Signed[protocol.Decision]{
+		decision(changedExecutableDigest, "bob", protocol.Approve, aPrivate),
+	}}
+	if _, err := policy.Authorize(changedExecutableRequest, now); err == nil {
+		t.Fatal("one approval authorized an executable override")
+	}
+	changedExecutableRequest.Decisions = append(changedExecutableRequest.Decisions,
+		decision(changedExecutableDigest, "carol", protocol.Approve, bPrivate))
+	if _, err := policy.Authorize(changedExecutableRequest, now); err != nil {
+		t.Fatalf("exact executable override with approval quorum was denied: %v", err)
+	}
+
+	proposalBody.Executable = "/tmp/unsafe"
+	unsafeExecutable, err := proposalBody.Sign(operatorPrivate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unsafeDigest, err := protocol.Digest(unsafeExecutable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unsafeRequest := protocol.Submission{Proposal: unsafeExecutable, Decisions: []protocol.Signed[protocol.Decision]{
+		decision(unsafeDigest, "bob", protocol.Approve, aPrivate),
+		decision(unsafeDigest, "carol", protocol.Approve, bPrivate),
+	}}
+	if _, err := policy.Authorize(unsafeRequest, now); err == nil {
+		t.Fatal("approval override accepted an executable in a forbidden runtime path")
+	}
+
 	restricted := operation
 	restricted.ApprovalOverride = false
 	restrictedPolicy := policy

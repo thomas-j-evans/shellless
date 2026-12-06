@@ -17,7 +17,7 @@ interfaces may change together when needed.
 | Approver Ed25519 key | Approver client | Signs approval or rejection of one proposal. An operator cannot approve its own proposal. |
 | Policy authority Ed25519 key | Offline policy signer and agent/operator trust store | Signs the exact endpoint policy body. The private key stays offline; policy expiry and persisted epochs enforce local freshness/rollback checks. |
 | Receipt Ed25519 key | Agent | Signs execution outcome and output digests. It does not establish policy authority. |
-| Endpoint policy | Agent configuration | Defines enrolled operators, approvers, operations, argument vectors, quorum, epoch, and expiry. Its signature is checked against the separately provisioned policy authority key. |
+| Endpoint policy | Agent configuration | Defines enrolled operators, approvers, operations, default executables and arguments, approval-authorized alternatives, quorum, epoch, and expiry. Its signature is checked against the separately provisioned policy authority key. |
 | Release verification key | Maintainer/client operator | Establishes which signed binaries are accepted. It must be obtained independently of the release artifact. |
 
 Private keys stay with their respective actors. Transport authentication and
@@ -27,10 +27,11 @@ approval quorum. Any signed rejection in the submitted decision set rejects
 the submission. A policy operation may mark an explicit approval override,
 which requires at least two independent approvers and remains bound to the
 policy digest and exact proposal. If the signed policy omits
-`argument_overrides`, approvers may authorize any vector within the agent's
-argument bounds; if it lists vectors, only those alternatives are allowed.
-Overrides cannot change the executable, runtime profile, or fixed read-only
-profile bounds.
+`argument_overrides` or `executable_overrides`, approvers may authorize any
+bounded argument vector or valid executable path; if either list is present,
+only those alternatives are allowed. The operation's read-only paths, runtime
+profile, and limits remain fixed, and the agent enforces the runtime safety
+boundary regardless of which command is approved.
 
 ## Transport and confidentiality
 

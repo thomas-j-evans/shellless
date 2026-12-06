@@ -130,6 +130,9 @@ func (h *Handler) diagnose(proposal protocol.Proposal, approval authorization.Au
 		}
 		ctx, cancel := context.WithDeadline(context.Background(), deadline)
 		runtimeOperation := operation
+		if proposal.Executable != "" {
+			runtimeOperation.Executable = proposal.Executable
+		}
 		runtimeOperation.Arguments = proposal.Arguments
 		run := execution.RunReadonly(ctx, runtimeOperation)
 		cancel()

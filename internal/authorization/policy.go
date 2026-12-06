@@ -24,6 +24,9 @@ const (
 	maxArgumentVectorBytes   = 16 << 10
 	maxArgumentOverrideSets  = 8
 	maxArgumentOverrideBytes = 32 << 10
+	maxExecutablePathBytes   = 4096
+	maxExecutableOverrideSet = 8
+	maxExecutableOverrideLen = 32 << 10
 )
 
 // Policy is a locally provisioned snapshot. Identifiers and key assignments
@@ -45,12 +48,14 @@ type Operation struct {
 	Arguments []string `json:"arguments"`
 	// An empty list allows any bounded alternate vector when ApprovalOverride is true.
 	ArgumentOverrides [][]string `json:"argument_overrides,omitempty"`
-	Executable        string     `json:"executable,omitempty"`
-	RuntimeProfile    string     `json:"runtime_profile,omitempty"`
-	TimeoutSeconds    int        `json:"timeout_seconds,omitempty"`
-	OutputLimitBytes  int        `json:"output_limit_bytes,omitempty"`
-	ReadOnlyPaths     []string   `json:"read_only_paths,omitempty"`
-	ApprovalOverride  bool       `json:"approval_override,omitempty"`
+	// An empty list allows any valid alternate executable when ApprovalOverride is true.
+	ExecutableOverrides []string `json:"executable_overrides,omitempty"`
+	Executable          string   `json:"executable,omitempty"`
+	RuntimeProfile      string   `json:"runtime_profile,omitempty"`
+	TimeoutSeconds      int      `json:"timeout_seconds,omitempty"`
+	OutputLimitBytes    int      `json:"output_limit_bytes,omitempty"`
+	ReadOnlyPaths       []string `json:"read_only_paths,omitempty"`
+	ApprovalOverride    bool     `json:"approval_override,omitempty"`
 }
 
 type Authorized struct {
@@ -86,8 +91,9 @@ func (p Policy) Authorize(request protocol.Submission, now time.Time) (Authorize
 	}
 	operation, ok := p.Operations[proposal.Operation]
 	if !ok || !slices.Contains(operation.Operators, proposal.Operator) ||
-		!AllowsArguments(operation, proposal.Arguments) || !validOperation(operation) {
-		return Authorized{}, errors.New("operation or arguments denied by endpoint policy")
+		!AllowsArguments(operation, proposal.Arguments) || !AllowsExecutable(operation, proposal.Executable) ||
+		!validOperation(operation) {
+		return Authorized{}, errors.New("operation or command denied by endpoint policy")
 	}
 	operator := p.Operators[proposal.Operator]
 	if err := request.Proposal.Verify(operator); err != nil {
@@ -134,7 +140,8 @@ func (p Policy) Authorize(request protocol.Submission, now time.Time) (Authorize
 }
 
 func validOperation(operation Operation) bool {
-	if !validArgumentVector(operation.Arguments) || len(operation.ArgumentOverrides) > maxArgumentOverrideSets {
+	if !validArgumentVector(operation.Arguments) || len(operation.ArgumentOverrides) > maxArgumentOverrideSets ||
+		len(operation.ExecutableOverrides) > maxExecutableOverrideSet {
 		return false
 	}
 	var overrideBytes int
@@ -151,15 +158,22 @@ func validOperation(operation Operation) bool {
 		(operation.ApprovalOverride && (operation.Quorum < 2 || operation.Executable == "")) {
 		return false
 	}
+	var executableOverrideBytes int
+	for _, executable := range operation.ExecutableOverrides {
+		if !validExecutablePath(executable) {
+			return false
+		}
+		executableOverrideBytes += len(executable)
+	}
+	if executableOverrideBytes > maxExecutableOverrideLen ||
+		(len(operation.ExecutableOverrides) > 0 && !operation.ApprovalOverride) {
+		return false
+	}
 	if operation.Executable == "" {
-		return operation.RuntimeProfile == "" && operation.TimeoutSeconds == 0 &&
+		return len(operation.ExecutableOverrides) == 0 && operation.RuntimeProfile == "" && operation.TimeoutSeconds == 0 &&
 			operation.OutputLimitBytes == 0 && len(operation.ReadOnlyPaths) == 0
 	}
-	if !filepath.IsAbs(operation.Executable) || filepath.Clean(operation.Executable) != operation.Executable ||
-		operation.Executable == "/" || pathOverlaps(operation.Executable, "/proc") ||
-		pathOverlaps(operation.Executable, "/sys") || pathOverlaps(operation.Executable, "/dev") ||
-		pathOverlaps(operation.Executable, "/run") || pathOverlaps(operation.Executable, "/tmp") ||
-		pathOverlaps(operation.Executable, "/etc/shellless") || pathOverlaps(operation.Executable, "/var/lib/shellless") ||
+	if !validExecutablePath(operation.Executable) ||
 		operation.RuntimeProfile != "readonly-command" || operation.TimeoutSeconds < 1 ||
 		operation.TimeoutSeconds > 300 || operation.OutputLimitBytes < 1 || operation.OutputLimitBytes > 16<<10 {
 		return false
@@ -173,6 +187,15 @@ func validOperation(operation Operation) bool {
 		}
 	}
 	return true
+}
+
+func validExecutablePath(executable string) bool {
+	return len(executable) > 0 && len(executable) <= maxExecutablePathBytes && strings.IndexByte(executable, 0) < 0 &&
+		filepath.IsAbs(executable) && filepath.Clean(executable) == executable && executable != "/" &&
+		!pathOverlaps(executable, "/proc") && !pathOverlaps(executable, "/sys") &&
+		!pathOverlaps(executable, "/dev") && !pathOverlaps(executable, "/run") &&
+		!pathOverlaps(executable, "/tmp") && !pathOverlaps(executable, "/etc/shellless") &&
+		!pathOverlaps(executable, "/var/lib/shellless")
 }
 
 // AllowsArguments checks the policy default vector and approval-authorized
@@ -191,6 +214,21 @@ func AllowsArguments(operation Operation, arguments []string) bool {
 	return slices.ContainsFunc(operation.ArgumentOverrides, func(allowed []string) bool {
 		return slices.Equal(arguments, allowed)
 	})
+}
+
+// AllowsExecutable checks the policy default and approval-authorized executable
+// alternatives. An empty proposal value selects the policy default.
+func AllowsExecutable(operation Operation, executable string) bool {
+	if executable == "" || executable == operation.Executable {
+		return true
+	}
+	if !operation.ApprovalOverride || operation.Executable == "" || !validExecutablePath(executable) {
+		return false
+	}
+	if len(operation.ExecutableOverrides) == 0 {
+		return true
+	}
+	return slices.Contains(operation.ExecutableOverrides, executable)
 }
 
 func validArgumentVector(arguments []string) bool {
