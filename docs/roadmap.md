@@ -15,8 +15,10 @@ Transport implementation is in progress on the Luna branch. The client and agent
 embed pinned Tailcat, and enrollment plus SSH pass in separate containers on a
 shared-bridge direct route and on isolated networks forced through DERP. The
 test verifies the same replay response across routes and suppresses Tailcat
-route logging. Cross-machine and private-overlay checks remain outstanding.
-See the [implementation plan](luna-implementation-plan.md) for acceptance evidence.
+route logging. [Validation run 47618509315](https://github.com/thomas-j-evans/shellless/actions/runs/47618509315)
+passed the release-style AMD64 container check. Cross-machine and private-overlay
+checks remain outstanding. See the
+[implementation plan](luna-implementation-plan.md) for acceptance evidence.
 
 - Embed Tailcat in both the client and agent so users do not need a separate
   Tailcat installation.
