@@ -10,6 +10,35 @@ The Linux agent supports policy-defined, approved read-only commands, a built-in
 uptime diagnostic, and an optional confined htop session. Requests use signed
 approvals, durable replay protection, and verified receipts.
 
+## Choose a workflow
+
+- **Build and verify a release:** [Build signed Linux artifacts](#build-signed-linux-artifacts)
+  covers release signing and verification.
+- **Install on Bazzite or a workstation:** [Workstation installation](docs/deploy-workstation.md)
+  verifies a release, then uses the agent executable itself to create local keys
+  and state, install a systemd user service, and guide client pairing.
+- **Check a basic SSH connection:** [Try the authenticated probe](#try-the-authenticated-probe)
+  is a minimal setup using keys provisioned by hand. It is useful for a local
+  connection check; it does not enroll a client or set up policy-based approvals.
+- **Pair a client for ongoing use:** [Pair a client with a one-time invitation](#pair-a-client-with-a-one-time-invitation)
+  creates client transport keys and the trusted host and receipt-key bundle.
+- **Authorize and run an operation:** [Prepare an offline approval](#prepare-an-offline-approval)
+  explains policy and signed operator/approver decisions; [Submit the approved
+  diagnostic](#submit-the-approved-diagnostic) covers execution and receipt
+  retrieval.
+- **Review or retain results:** The submission section describes receipt lookup;
+  see the [audit guide](docs/auditing.md) for checkpoints and exported receipt
+  chains.
+- **Choose a connection path:** Use [an external stream provider](#connect-through-an-external-stream-provider)
+  or [embedded Tailcat](#connect-through-embedded-tailcat) when direct TCP is
+  not the desired path.
+- **Run an interactive monitor:** [Enable the confined monitor](#enable-the-confined-monitor)
+  describes the optional htop session and its host requirements.
+
+For workstation setup, see the [systemd user service guide](docs/deploy-workstation.md).
+For server deployment and service management, see the [Linux deployment guide](docs/deploy-linux.md).
+For trust assumptions and execution limits, see the [security model](docs/security-model.md).
+
 ## Build signed Linux artifacts
 
 From the repository root, run the release build with a separately provisioned
@@ -60,6 +89,11 @@ describes the trust assumptions and execution limits. See
 profile and approval override fields.
 
 ## Try the authenticated probe
+
+This is the smallest manual setup for checking an SSH connection and authenticated
+probe. It assumes keys and the `known_hosts` entry have already been provisioned;
+it does not establish an endpoint policy, enrollment, or the approval workflow
+below. For a paired client, use the one-time invitation workflow instead.
 
 Provision separate OpenSSH Ed25519 keys for the agent and client. On the client,
 create an SSH `known_hosts` entry from the agent's trusted public key, using

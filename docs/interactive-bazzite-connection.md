@@ -1,4 +1,8 @@
-# Interactive Shellless connection to Bazzite
+# Temporary interactive Shellless connection to Bazzite
+
+For an installed agent that runs as a systemd user service and uses the current
+one-time enrollment flow, follow the [workstation installation guide](deploy-workstation.md).
+This page documents a temporary foreground probe only.
 
 This guide starts the Shellless agent with its embedded Tailcat transport in
 the foreground for a temporary connection test. It does not configure systemd

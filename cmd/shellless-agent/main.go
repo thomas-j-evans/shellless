@@ -26,6 +26,22 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "install" {
+		if err := installUserService(os.Args[2:]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if len(os.Args) == 1 && !runningFromUserInstallPath() {
+		if err := installUserService(nil); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "help" {
+		fmt.Println("usage: shellless-agent install [-policy FILE] [-policy-authority-key FILE] [-transport tailcat|tcp] [-listen HOST:PORT] [-enrollment-listen HOST:PORT]")
+		return
+	}
 	address := flag.String("listen", "127.0.0.1:2222", "address to listen on")
 	transportMode := flag.String("transport", "tcp", "agent transport: tcp or tailcat")
 	tailcatAddressFile := flag.String("tailcat-address-file", "", "write the generated Tailcat address to a private file")
