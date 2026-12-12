@@ -1,0 +1,5 @@
+{
+  "containerEnv": {
+    "GOMODCACHE": "${containerWorkspaceFolder}/.cache/go-mod"
+  }
+}
