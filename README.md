@@ -15,8 +15,8 @@ approvals, durable replay protection, and verified receipts.
 - **Build and verify a release:** [Build signed Linux artifacts](#build-signed-linux-artifacts)
   covers release signing and verification.
 - **Install on Bazzite or a workstation:** [Workstation installation](docs/deploy-workstation.md)
-  verifies a release, then uses the agent executable itself to create local keys
-  and state, install a systemd user service, and guide client pairing.
+  prepares one verified bootstrap bundle for media or SSH delivery, then creates
+  local keys and state, installs a systemd user service, and guides client pairing.
 - **Check a basic SSH connection:** [Try the authenticated probe](#try-the-authenticated-probe)
   is a minimal setup using keys provisioned by hand. It is useful for a local
   connection check; it does not enroll a client or set up policy-based approvals.

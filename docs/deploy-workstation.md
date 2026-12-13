@@ -36,6 +36,61 @@ are copied unchanged. Host-level execution controls may also require an
 administrator to approve the install location or its file-integrity metadata;
 the installer does not change or bypass those controls.
 
+### Prepare one bootstrap bundle
+
+Use the trusted `shellless` client and the independently obtained release
+allowed-signers file to prepare a self-contained bundle. The command verifies
+the release signatures and signed endpoint policy before writing the bundle.
+The bundle contains the same signed release files and policy for media transfer
+or SSH delivery.
+
+```sh
+./shellless-linux-amd64 bootstrap prepare \
+  -release production/shellless-linux-amd64 \
+  -release-signers /trusted/path/release-allowed-signers \
+  -version v0.1.0 -arch amd64 \
+  -policy policy.signed.json \
+  -policy-authority-key policy-authority.pub \
+  -output shellless-workstation-amd64.tar.gz
+```
+
+The bundle does not contain agent private keys. The endpoint generates its host
+and receipt keys when installed. Keep the release allowed-signers file
+independently trusted; the copy inside the bundle is checked against it.
+
+For a host whose SSH key is already trusted in `~/.ssh/known_hosts`, stream the
+bundle over SSH and install it under the target user's account:
+
+```sh
+./shellless-linux-amd64 bootstrap ssh \
+  -bundle shellless-workstation-amd64.tar.gz \
+  -release-signers /trusted/path/release-allowed-signers \
+  -version v0.1.0 \
+  -target workstation-user@workstation \
+  -transport tailcat
+```
+
+SSH host-key checking is strict. The target must be Linux on the architecture
+in the bundle, and its user systemd manager must be available. The command
+prints the one-time enrollment invitation and, for Tailcat, its route after
+installation. Treat those values as secrets and deliver them to the client
+over a separate authenticated channel. If SSH is unavailable, carry the same
+bundle on removable media. On the target, extract it, verify the included
+release with a trusted copy of `verify-linux`, then use the included client to
+verify the bundle again and install it as the account that will own the service:
+
+```sh
+mkdir -m 700 shellless-bootstrap
+tar -xzf shellless-workstation-amd64.tar.gz -C shellless-bootstrap
+scripts/verify-linux amd64 v0.1.0 /trusted/path/release-allowed-signers \
+  shellless-bootstrap/release
+shellless-bootstrap/release/shellless-linux-amd64 bootstrap install \
+  -bundle shellless-workstation-amd64.tar.gz \
+  -release-signers /trusted/path/release-allowed-signers \
+  -version v0.1.0 \
+  -transport tailcat
+```
+
 Run as the regular account that should own and run the endpoint service:
 
 ```sh
