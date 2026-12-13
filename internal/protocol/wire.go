@@ -13,6 +13,14 @@ type Response struct {
 	Result *Result `json:"result,omitempty"`
 }
 
+// AuditedResponse is sent on the current audited submission subsystem. It
+// combines the current response with a separately signed link; the pre-v1
+// wire representation may change together with its client and agent.
+type AuditedResponse struct {
+	Response  Response           `json:"response"`
+	AuditLink *Signed[AuditLink] `json:"audit_link,omitempty"`
+}
+
 type Result struct {
 	Receipt Signed[Receipt] `json:"receipt"`
 	Stdout  []byte          `json:"stdout"`
@@ -85,4 +93,12 @@ type MonitorEvent struct {
 	Error   string           `json:"error,omitempty"`
 	Receipt *Signed[Receipt] `json:"receipt,omitempty"`
 	Stored  bool             `json:"stored,omitempty"`
+}
+
+type AuditedMonitorEvent struct {
+	Data      []byte             `json:"data,omitempty"`
+	Error     string             `json:"error,omitempty"`
+	Receipt   *Signed[Receipt]   `json:"receipt,omitempty"`
+	AuditLink *Signed[AuditLink] `json:"audit_link,omitempty"`
+	Stored    bool               `json:"stored,omitempty"`
 }

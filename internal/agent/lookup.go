@@ -26,6 +26,31 @@ func (h *Handler) ServeLookup(stream io.ReadWriter) error {
 	return protocol.WriteFrame(stream, h.lookup(query, nonce, time.Now()))
 }
 
+func (h *Handler) ServeLookupAudited(stream io.ReadWriter) error {
+	nonce, err := protocol.NewRequestID()
+	if err != nil {
+		return err
+	}
+	if err := protocol.WriteFrame(stream, protocol.LookupChallenge{Nonce: nonce}); err != nil {
+		return err
+	}
+	var query protocol.LookupRequest
+	if err := protocol.ReadFrame(stream, &query); err != nil {
+		return err
+	}
+	response := h.lookup(query, nonce, time.Now())
+	var link *protocol.Signed[protocol.AuditLink]
+	if response.Result != nil {
+		link, err = h.state.AuditLinkForReceipt(response.Result.Receipt)
+		if errors.Is(err, sql.ErrNoRows) {
+			response = protocol.Response{Error: "stored receipt predates audit links; retrieve an audit export before relying on it"}
+		} else if err != nil {
+			response = protocol.Response{Error: "audit link unavailable"}
+		}
+	}
+	return protocol.WriteFrame(stream, protocol.AuditedResponse{Response: response, AuditLink: link})
+}
+
 func (h *Handler) lookup(query protocol.LookupRequest, nonce string, now time.Time) protocol.Response {
 	proposal := query.Proposal.Body
 	operator := h.policy.Operators[proposal.Operator]

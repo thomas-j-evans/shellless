@@ -49,6 +49,12 @@ jobs:
           go test -race ./...
           CGO_ENABLED=0 go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
           scripts/check-monitor
+      - name: Fuzz enrollment decoders
+        if: matrix.arch == 'amd64'
+        run: |
+          go test ./internal/enrollment -run '^$' -fuzz '^FuzzParseInvitation$' -fuzztime=1m -parallel=4
+          go test ./internal/enrollment -run '^$' -fuzz '^FuzzReadFrame$' -fuzztime=1m -parallel=4
+          go test ./internal/enrollment -run '^$' -fuzz '^FuzzDecodeCanonicalPayload$' -fuzztime=1m -parallel=4
       - name: Test signed artifacts on the native architecture
         env:
           ARCH: ${{ matrix.arch }}
@@ -72,6 +78,10 @@ jobs:
             "$work/release/shellless-agent-linux-$ARCH" "$work/allowed"
           scripts/check-systemd-linux "$work/release/shellless-linux-$ARCH" \
             "$work/release/shellless-agent-linux-$ARCH"
+          if [ "$ARCH" = amd64 ]; then
+            scripts/check-tailcat-containers "$work/release/shellless-linux-$ARCH" \
+              "$work/release/shellless-agent-linux-$ARCH"
+          fi
           tee -a "$GITHUB_STEP_SUMMARY" < "$work/release/manifest.txt"
           cp "$work/allowed" "$work/release/test-allowed-signers"
           tar -czf "$RUNNER_TEMP/shellless-test-candidate-linux-$ARCH.tar.gz" -C "$work/release" .

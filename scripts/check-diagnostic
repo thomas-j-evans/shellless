@@ -10,31 +10,37 @@ client=$1
 agent=$2
 stream=${3-}
 work=$(mktemp -d)
+executable_dir=$(mktemp -d /var/tmp/shellless-check-executable.XXXXXX)
+cp /usr/bin/grep "$executable_dir/grep"
+chmod 0555 "$executable_dir/grep"
 pid=
 cleanup() {
     if [ -n "$pid" ]; then
         kill "$pid" 2>/dev/null || true
         wait "$pid" 2>/dev/null || true
     fi
-    rm -rf "$work"
+	rm -rf "$work" "$executable_dir"
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
-"$(dirname "$0")/check-fixtures" "$work"
+SHELLLESS_CHECK_EXECUTABLE="$executable_dir/grep" "$(dirname "$0")/check-fixtures" "$work"
+"$client" policy-sign -policy "$work/policy.json" -key "$work/policy-authority" > "$work/policy.signed.json"
 
 run_agent() {
-    "$agent" -state "$work/state.db" -policy "$work/policy.json" -receipt-key "$work/receipt" "$@"
+    "$agent" -state "$work/state.db" -policy "$work/policy.signed.json" \
+        -policy-authority-key "$work/policy-authority.pub" -receipt-key "$work/receipt" "$@"
 }
 start_agent() {
     : > "$work/agent.log"
     monitor=false
     if [ "${SHELLLESS_CHECK_MONITOR:-0}" = 1 ]; then monitor=true; fi
-    "$agent" -state "$work/state.db" -policy "$work/policy.json" -receipt-key "$work/receipt" \
+    "$agent" -state "$work/state.db" -policy "$work/policy.signed.json" \
+        -policy-authority-key "$work/policy-authority.pub" -receipt-key "$work/receipt" \
         -enable-monitor="$monitor" -host-key "$work/host" -client-key "$work/client.pub" -listen 127.0.0.1:0 > "$work/agent.log" 2>&1 &
     pid=$!
     for attempt in 1 2 3 4 5; do
-        address=$(sed -n 's/.*listening on //p' "$work/agent.log")
+        address=$(sed -n 's/.*listening on //p' "$work/agent.log" | sed 's/ via TCP$//')
         if [ -n "$address" ]; then
             awk -v host="[127.0.0.1]:${address##*:}" '{print host, $1, $2}' "$work/host.pub" > "$work/known_hosts"
             return
@@ -53,11 +59,14 @@ submit() {
 }
 
 run_agent -init-state
-"$client" propose -policy "$work/policy.json" -key "$work/operator" -operator alice uptime > "$work/proposal.json"
-"$client" inspect "$work/proposal.json" > "$work/inspection.json"
+"$client" propose -policy "$work/policy.signed.json" -policy-authority-key "$work/policy-authority.pub" \
+    -key "$work/operator" -operator alice uptime > "$work/proposal.json"
+"$client" inspect -policy "$work/policy.signed.json" -policy-authority-key "$work/policy-authority.pub" \
+    "$work/proposal.json" > "$work/inspection.json"
 digest=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["digest"])' "$work/inspection.json")
 for choice in approve reject; do
-    "$client" "$choice" -policy "$work/policy.json" -key "$work/approver" -approver bob \
+    "$client" "$choice" -policy "$work/policy.signed.json" -policy-authority-key "$work/policy-authority.pub" \
+        -key "$work/approver" -approver bob \
         -digest "$digest" "$work/proposal.json" > "$work/$choice.json"
 done
 start_agent
@@ -67,6 +76,7 @@ if submit "$work/proposal.json" "$work/reject.json" > "$work/result.json" 2> "$w
 fi
 grep -q 'proposal rejected' "$work/rejection"
 submit "$work/proposal.json" "$work/approve.json" > "$work/result.json"
+"$client" audit-checkpoint -receipt-key "$work/receipt.pub" "$work/result.json" > "$work/checkpoint-1.json"
 kill "$pid"
 wait "$pid" || true
 pid=
@@ -83,6 +93,37 @@ if "$client" receipt -identity "$work/client" -known-hosts "$work/known_hosts" -
     exit 1
 fi
 grep -q 'receipt lookup denied' "$work/wrong-lookup"
+
+# A separately retained signed checkpoint anchors later exports and exposes
+# a missing final receipt even when the endpoint's current database is intact.
+"$client" propose -policy "$work/policy.signed.json" -policy-authority-key "$work/policy-authority.pub" \
+    -key "$work/operator" -operator alice uptime > "$work/next-proposal.json"
+"$client" inspect -policy "$work/policy.signed.json" -policy-authority-key "$work/policy-authority.pub" \
+    "$work/next-proposal.json" > "$work/next-inspection.json"
+next_digest=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["digest"])' "$work/next-inspection.json")
+"$client" approve -policy "$work/policy.signed.json" -policy-authority-key "$work/policy-authority.pub" \
+    -key "$work/approver" -approver bob \
+    -digest "$next_digest" "$work/next-proposal.json" > "$work/next-approval.json"
+submit "$work/next-proposal.json" "$work/next-approval.json" > "$work/next-result.json"
+"$client" audit-checkpoint -receipt-key "$work/receipt.pub" "$work/next-result.json" > "$work/checkpoint-2.json"
+run_agent -export-audit "$work/audit-bundle.json"
+"$client" audit-verify -receipt-key "$work/receipt.pub" -checkpoint "$work/checkpoint-1.json" \
+    "$work/audit-bundle.json"
+python3 - "$work/audit-bundle.json" "$work/truncated-bundle.json" <<'PY'
+import json, sys
+with open(sys.argv[1]) as source:
+    bundle = json.load(source)
+bundle["entries"] = bundle["entries"][:-1]
+bundle["checkpoint"] = bundle["entries"][-1]["link"]
+with open(sys.argv[2], "w") as output:
+    json.dump(bundle, output)
+PY
+if "$client" audit-verify -receipt-key "$work/receipt.pub" -checkpoint "$work/checkpoint-2.json" \
+    "$work/truncated-bundle.json" > "$work/audit-gap" 2>&1; then
+    echo "audit verifier accepted a bundle missing a checkpointed receipt" >&2
+    exit 1
+fi
+echo "Verified receipt chain and detection of a missing checkpointed receipt"
 if [ -n "$stream" ]; then
     submit -stream "$stream" -stream-arg=- -stream-arg="TCP:$address" \
         "$work/proposal.json" "$work/approve.json" > "$work/relay.json"
@@ -100,16 +141,56 @@ python3 - "$work/result.json" <<'PY'
 import base64, json, sys
 with open(sys.argv[1]) as data:
     result = json.load(data)
+result = result["response"]["result"]
 assert result["receipt"]["body"]["outcome"] == "completed"
 uptime, idle = map(float, base64.b64decode(result["stdout"]).split())
 assert uptime >= 0 and idle >= 0
 print("Verified uptime receipt, rejection, restart retry and authenticated lookup")
 PY
+
+# Exercise policy-authorized executable and argv overrides through proposal,
+# inspection, independent approval, SSH transport, and confined execution.
+"$client" propose -executable /usr/bin/sed \
+    -arguments-json '["-n", "/^ID=/p", "/usr/lib/os-release"]' \
+    -policy "$work/policy.signed.json" -policy-authority-key "$work/policy-authority.pub" \
+    -key "$work/operator" -operator alice grep-os-release > "$work/override-proposal.json"
+"$client" inspect -policy "$work/policy.signed.json" -policy-authority-key "$work/policy-authority.pub" \
+    "$work/override-proposal.json" > "$work/override-inspection.json"
+python3 - "$work/override-inspection.json" <<'PY'
+import json, sys
+inspection = json.load(open(sys.argv[1]))
+assert inspection["uses_argument_override"] is True
+assert inspection["uses_executable_override"] is True
+assert inspection["proposal"]["executable"] == "/usr/bin/sed"
+assert inspection["proposal"]["arguments"] == ["-n", "/^ID=/p", "/usr/lib/os-release"]
+PY
+override_digest=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["digest"])' "$work/override-inspection.json")
+"$client" approve -policy "$work/policy.signed.json" -policy-authority-key "$work/policy-authority.pub" \
+    -key "$work/approver" -approver bob -digest "$override_digest" \
+    "$work/override-proposal.json" > "$work/override-approval-bob.json"
+"$client" approve -policy "$work/policy.signed.json" -policy-authority-key "$work/policy-authority.pub" \
+    -key "$work/carol" -approver carol -digest "$override_digest" \
+    "$work/override-proposal.json" > "$work/override-approval-carol.json"
+submit "$work/override-proposal.json" "$work/override-approval-bob.json" \
+    "$work/override-approval-carol.json" > "$work/override-result.json"
+grep '^ID=' /usr/lib/os-release > "$work/override-expected.txt"
+python3 - "$work/override-result.json" "$work/override-expected.txt" <<'PY'
+import base64, json, pathlib, sys
+result = json.load(open(sys.argv[1]))["response"]["result"]
+assert result["receipt"]["body"]["outcome"] == "completed", result
+assert len(result["receipt"]["body"]["decisions"]) == 2
+assert base64.b64decode(result["stdout"]) == pathlib.Path(sys.argv[2]).read_bytes()
+print("Verified policy-selected executable and argv overrides with two approvers and confined execution")
+PY
+
 if [ "${SHELLLESS_CHECK_MONITOR:-0}" = 1 ]; then
-    "$client" propose -policy "$work/policy.json" -key "$work/operator" -operator alice htop > "$work/monitor.json"
-    "$client" inspect "$work/monitor.json" > "$work/inspection.json"
+    "$client" propose -policy "$work/policy.signed.json" -policy-authority-key "$work/policy-authority.pub" \
+        -key "$work/operator" -operator alice htop > "$work/monitor.json"
+    "$client" inspect -policy "$work/policy.signed.json" -policy-authority-key "$work/policy-authority.pub" \
+        "$work/monitor.json" > "$work/inspection.json"
     digest=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["digest"])' "$work/inspection.json")
-    "$client" approve -policy "$work/policy.json" -key "$work/approver" -approver bob \
+    "$client" approve -policy "$work/policy.signed.json" -policy-authority-key "$work/policy-authority.pub" \
+        -key "$work/approver" -approver bob \
         -digest "$digest" "$work/monitor.json" > "$work/monitor-approval.json"
     python3 - "$client" "$work" "$address" <<'PY'
 import errno, fcntl, hashlib, json, os, pathlib, pty, select, struct, subprocess, sys, termios, time
@@ -157,12 +238,13 @@ def session(quit_on_screen):
     return bytes(output), stderr
 
 data, audit = session(True)
-receipt = json.loads(audit.splitlines()[-1])
+audited = json.loads(audit.splitlines()[-1])
+receipt = audited["response"]["result"]["receipt"]
 assert b"Mem" in data and receipt["body"]["outcome"] == "completed"
 assert bytes(receipt["body"]["stdout"]) == hashlib.sha256(data).digest()
 data, audit = session(False)
 assert data == b"" and b"Stored receipt" in audit
-assert json.loads(audit.splitlines()[-1]) == receipt
+assert json.loads(audit.splitlines()[-1]) == audited
 print("Verified approved htop over SSH, terminal output receipt, and cached replay")
 PY
 fi

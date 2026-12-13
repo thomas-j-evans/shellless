@@ -37,10 +37,11 @@ func submit(args []string) error {
 	if err != nil {
 		return err
 	}
-	response, err := transport.Submit(conn, config, options.address, in.request)
+	audited, err := transport.SubmitAudited(conn, config, options.address, in.request)
 	if err != nil {
 		return err
 	}
+	response := audited.Response
 	if response.Error != "" {
 		return errors.New(response.Error)
 	}
@@ -51,11 +52,17 @@ func submit(args []string) error {
 	if err := in.verifyReceipt(result.Receipt, receiptKey); err != nil {
 		return err
 	}
+	if audited.AuditLink == nil {
+		return errors.New("agent did not provide a signed audit link")
+	}
+	if err := verifyAuditLink(*audited.AuditLink, result.Receipt, receiptKey); err != nil {
+		return err
+	}
 	if result.Receipt.Body.Stdout != sha256.Sum256(result.Stdout) ||
 		result.Receipt.Body.Stderr != sha256.Sum256(result.Stderr) {
 		return errors.New("receipt does not match output")
 	}
-	return json.NewEncoder(os.Stdout).Encode(result)
+	return json.NewEncoder(os.Stdout).Encode(audited)
 }
 
 type inputs struct {

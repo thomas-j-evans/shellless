@@ -3,7 +3,6 @@ package agent
 import (
 	"crypto/ed25519"
 	"crypto/rand"
-	"encoding/json"
 	"path/filepath"
 	"testing"
 	"time"
@@ -22,6 +21,10 @@ func TestLookupExpiredProposalRequiresFreshOperatorProof(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	policyAuthority, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
 	policy := authorization.Policy{
 		Realm: "lab", Target: "host", Epoch: 1, ExpiresAt: now.Add(time.Hour).Unix(),
 		Operators: map[string]ed25519.PublicKey{"operator": operator},
@@ -31,7 +34,7 @@ func TestLookupExpiredProposalRequiresFreshOperatorProof(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer state.Close()
-	handler, err := NewHandler(state, policy, unrelated)
+	handler, err := NewHandler(state, policy, policyAuthority, unrelated)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,16 +54,39 @@ func TestLookupExpiredProposalRequiresFreshOperatorProof(t *testing.T) {
 	if err != nil || !first {
 		t.Fatalf("reserve: %v", err)
 	}
-	result, err := handler.diagnose(proposal.Body, authorization.Authorized{Proposal: digest})
+	result, err := handler.diagnose(proposal.Body, authorization.Authorized{Proposal: digest}, authorization.Operation{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	encoded, err := json.Marshal(result)
+	finalized, link, err := handler.finalize(proposal.Body.ID, digest, result)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := state.finish(proposal.Body.ID, digest, encoded); err != nil {
+	if link.Body.Sequence != 1 || link.Body.Receipt == ([32]byte{}) {
+		t.Fatalf("unexpected initial audit link: %+v", link.Body)
+	}
+	bundle, err := state.AuditBundle()
+	if err != nil || len(bundle.Entries) != 1 || bundle.Checkpoint == nil {
+		t.Fatalf("audit export: entries=%d checkpoint=%v err=%v", len(bundle.Entries), bundle.Checkpoint != nil, err)
+	}
+	storedReceiptDigest, err := protocol.Digest(bundle.Entries[0].Receipt)
+	if err != nil {
 		t.Fatal(err)
+	}
+	finalizedReceiptDigest, err := protocol.Digest(finalized.Receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storedLinkDigest, err := protocol.Digest(bundle.Entries[0].Link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkDigest, err := protocol.Digest(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if storedReceiptDigest != finalizedReceiptDigest || storedLinkDigest != linkDigest {
+		t.Fatal("exported audit entry did not match the committed result")
 	}
 	for _, tt := range []struct {
 		name      string
@@ -91,7 +117,7 @@ func TestLookupExpiredProposalRequiresFreshOperatorProof(t *testing.T) {
 	}
 	policy.Epoch++
 	policy.Operators = nil
-	updated, err := NewHandler(state, policy, unrelated)
+	updated, err := NewHandler(state, policy, policyAuthority, unrelated)
 	if err != nil {
 		t.Fatal(err)
 	}

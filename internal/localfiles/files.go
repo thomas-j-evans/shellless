@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"github.com/thomas-j-evans/shellless/internal/authorization"
 	"golang.org/x/crypto/ssh"
 	"io"
 	"os"
@@ -33,6 +34,47 @@ func LoadJSON(path string, destination any) error {
 		return errors.New("trailing data after artifact")
 	}
 	return nil
+}
+
+func SigningPublicKey(path string) (ed25519.PublicKey, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	public, _, options, rest, err := ssh.ParseAuthorizedKey(data)
+	if err != nil || len(options) != 0 || len(rest) != 0 {
+		return nil, errors.New("expected one unadorned Ed25519 public key")
+	}
+	cryptoKey, ok := public.(ssh.CryptoPublicKey)
+	if !ok {
+		return nil, errors.New("policy authority key must use Ed25519")
+	}
+	key, ok := cryptoKey.CryptoPublicKey().(ed25519.PublicKey)
+	if !ok {
+		return nil, errors.New("policy authority key must use Ed25519")
+	}
+	return key, nil
+}
+
+func LoadSignedPolicy(path, authorityPath string) (authorization.Policy, error) {
+	policy, _, err := LoadSignedPolicyWithAuthority(path, authorityPath)
+	return policy, err
+}
+
+func LoadSignedPolicyWithAuthority(path, authorityPath string) (authorization.Policy, ed25519.PublicKey, error) {
+	var document authorization.SignedPolicy
+	if err := LoadJSON(path, &document); err != nil {
+		return authorization.Policy{}, nil, err
+	}
+	authority, err := SigningPublicKey(authorityPath)
+	if err != nil {
+		return authorization.Policy{}, nil, err
+	}
+	policy, err := document.Verify(authority)
+	if err != nil {
+		return authorization.Policy{}, nil, err
+	}
+	return policy, authority, nil
 }
 
 func SigningKey(path string) (ed25519.PrivateKey, error) {

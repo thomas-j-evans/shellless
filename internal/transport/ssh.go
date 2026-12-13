@@ -13,8 +13,11 @@ import (
 
 const Subsystem = "shellless-v1"
 const SubmitSubsystem = "shellless-submit-v1"
+const AuditedSubmitSubsystem = "shellless-submit-v2"
 const MonitorSubsystem = "shellless-monitor-v1"
 const LookupSubsystem = "shellless-lookup-v1"
+const AuditedLookupSubsystem = "shellless-lookup-v2"
+const AuditedMonitorSubsystem = "shellless-monitor-v2"
 
 // LoadSigner loads an OpenSSH private key. The key file is provisioned outside
 // the application binary.
@@ -27,10 +30,19 @@ func LoadSigner(path string) (ssh.Signer, error) {
 }
 
 func ServerConfig(host ssh.Signer, authorized ssh.PublicKey) *ssh.ServerConfig {
+	fingerprint := ssh.FingerprintSHA256(authorized)
+	return ServerConfigWithKeyCheck(host, func(key ssh.PublicKey) bool {
+		return ssh.FingerprintSHA256(key) == fingerprint
+	})
+}
+
+// ServerConfigWithKeyCheck supports enrollment stores that can authorize
+// multiple public keys and update them without replacing the SSH listener.
+func ServerConfigWithKeyCheck(host ssh.Signer, check func(ssh.PublicKey) bool) *ssh.ServerConfig {
 	config := &ssh.ServerConfig{
 		MaxAuthTries: 3,
 		PublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
-			if meta.User() != "shellless" || ssh.FingerprintSHA256(key) != ssh.FingerprintSHA256(authorized) {
+			if meta.User() != "shellless" || check == nil || !check(key) {
 				return nil, errors.New("SSH identity denied")
 			}
 			return nil, nil
@@ -44,7 +56,7 @@ func ServerConfig(host ssh.Signer, authorized ssh.PublicKey) *ssh.ServerConfig {
 func ServeProbe(conn net.Conn, config *ssh.ServerConfig) error {
 	return Serve(conn, config, nil, nil, nil)
 }
-func Serve(conn net.Conn, config *ssh.ServerConfig, submit, monitor, lookup func(io.ReadWriter) error) error {
+func Serve(conn net.Conn, config *ssh.ServerConfig, submit, monitor, lookup func(io.ReadWriter) error, audited ...func(io.ReadWriter) error) error {
 	defer conn.Close()
 	if err := conn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
 		return err
@@ -76,6 +88,9 @@ func Serve(conn net.Conn, config *ssh.ServerConfig, submit, monitor, lookup func
 			accepted := request.Type == "subsystem" &&
 				ssh.Unmarshal(request.Payload, &payload) == nil &&
 				(payload.Name == Subsystem || (submit != nil && payload.Name == SubmitSubsystem) ||
+					(len(audited) > 0 && audited[0] != nil && payload.Name == AuditedSubmitSubsystem) ||
+					(len(audited) > 1 && audited[1] != nil && payload.Name == AuditedLookupSubsystem) ||
+					(len(audited) > 2 && audited[2] != nil && payload.Name == AuditedMonitorSubsystem) ||
 					(monitor != nil && payload.Name == MonitorSubsystem) ||
 					(lookup != nil && payload.Name == LookupSubsystem))
 			if err := request.Reply(accepted, nil); err != nil {
@@ -89,11 +104,23 @@ func Serve(conn net.Conn, config *ssh.ServerConfig, submit, monitor, lookup func
 					}
 					return monitor(channel)
 				}
+				if payload.Name == AuditedMonitorSubsystem {
+					if err := conn.SetDeadline(time.Now().Add(70 * time.Second)); err != nil {
+						return err
+					}
+					return audited[2](channel)
+				}
 				if payload.Name == LookupSubsystem {
 					return lookup(channel)
 				}
 				if payload.Name == SubmitSubsystem {
 					return submit(channel)
+				}
+				if payload.Name == AuditedSubmitSubsystem {
+					return audited[0](channel)
+				}
+				if payload.Name == AuditedLookupSubsystem {
+					return audited[1](channel)
 				}
 				_, err = io.WriteString(channel, Subsystem+"\n")
 				return err
@@ -141,6 +168,20 @@ func Probe(conn net.Conn, config *ssh.ClientConfig, address string) error {
 func Submit(conn net.Conn, config *ssh.ClientConfig, address string, submission protocol.Submission) (protocol.Response, error) {
 	var response protocol.Response
 	stream, err := OpenStream(conn, config, address, SubmitSubsystem)
+	if err != nil {
+		return response, err
+	}
+	defer stream.Close()
+	if err := protocol.WriteFrame(stream, submission); err != nil {
+		return response, err
+	}
+	err = protocol.ReadFrame(stream, &response)
+	return response, err
+}
+
+func SubmitAudited(conn net.Conn, config *ssh.ClientConfig, address string, submission protocol.Submission) (protocol.AuditedResponse, error) {
+	var response protocol.AuditedResponse
+	stream, err := OpenStream(conn, config, address, AuditedSubmitSubsystem)
 	if err != nil {
 		return response, err
 	}

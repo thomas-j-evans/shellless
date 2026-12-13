@@ -16,8 +16,22 @@ import (
 // ServeMonitor authorizes and reserves an interactive monitor session before
 // allocating a PTY. The persisted result contains the receipt and output digest.
 func (h *Handler) ServeMonitor(stream io.ReadWriter) error {
+	return h.serveMonitor(stream, false)
+}
+
+func (h *Handler) ServeMonitorAudited(stream io.ReadWriter) error {
+	return h.serveMonitor(stream, true)
+}
+
+func (h *Handler) serveMonitor(stream io.ReadWriter, audited bool) error {
+	writeEvent := func(data []byte, message string, receipt *protocol.Signed[protocol.Receipt], link *protocol.Signed[protocol.AuditLink], stored bool) error {
+		if audited {
+			return protocol.WriteFrame(stream, protocol.AuditedMonitorEvent{Data: data, Error: message, Receipt: receipt, AuditLink: link, Stored: stored})
+		}
+		return protocol.WriteFrame(stream, protocol.MonitorEvent{Data: data, Error: message, Receipt: receipt, Stored: stored})
+	}
 	fail := func(message string) error {
-		return protocol.WriteFrame(stream, protocol.MonitorEvent{Error: message})
+		return writeEvent(nil, message, nil, nil, false)
 	}
 	var request protocol.MonitorRequest
 	if err := protocol.ReadFrame(stream, &request); err != nil {
@@ -41,7 +55,11 @@ func (h *Handler) ServeMonitor(stream io.ReadWriter) error {
 		if len(previous) > 0 {
 			var result protocol.Result
 			if err := json.Unmarshal(previous, &result); err == nil {
-				return protocol.WriteFrame(stream, protocol.MonitorEvent{Receipt: &result.Receipt, Stored: true})
+				link, linkErr := h.state.AuditLinkForReceipt(result.Receipt)
+				if audited && linkErr != nil {
+					return fail("stored audit link unavailable")
+				}
+				return writeEvent(nil, "", &result.Receipt, link, true)
 			}
 		}
 		return fail("monitor already reserved; result pending or indeterminate")
@@ -75,7 +93,7 @@ func (h *Handler) ServeMonitor(stream io.ReadWriter) error {
 					break
 				}
 				total += n
-				if sendErr = protocol.WriteFrame(stream, protocol.MonitorEvent{Data: buf[:n]}); sendErr != nil {
+				if sendErr = writeEvent(buf[:n], "", nil, nil, false); sendErr != nil {
 					cancel()
 					break
 				}
@@ -108,25 +126,22 @@ func (h *Handler) ServeMonitor(stream io.ReadWriter) error {
 
 	var stdout [32]byte
 	copy(stdout[:], output.Sum(nil))
-	receipt, err := (protocol.Receipt{
+	receiptBody := protocol.Receipt{
 		Version: protocol.Version, Realm: proposal.Realm, Target: proposal.Target, Proposal: approval.Proposal,
 		Decisions: approval.Decisions, Outcome: outcome, ExitCode: exitCode, CompletedAt: time.Now().Unix(),
 		Stdout: stdout, Stderr: sha256.Sum256(nil), Truncated: truncated,
-	}).Sign(h.receiptKey)
+	}
+	finalized, link, err := h.finalize(proposal.ID, approval.Proposal, protocol.Result{
+		Receipt: protocol.Signed[protocol.Receipt]{Body: receiptBody},
+	})
 	if err != nil {
 		return err
 	}
-	encoded, err := json.Marshal(protocol.Result{Receipt: receipt})
-	if err != nil {
-		return err
-	}
-	if err := h.state.finish(proposal.ID, approval.Proposal, encoded); err != nil {
-		return fail("could not persist monitor receipt")
-	}
+	receipt := finalized.Receipt
 	if sendErr != nil {
 		return sendErr
 	}
-	return protocol.WriteFrame(stream, protocol.MonitorEvent{Receipt: &receipt})
+	return writeEvent(nil, "", &receipt, &link, false)
 }
 
 func monitorInput(stream io.Reader, session *monitor.Session, cancel context.CancelFunc) {
