@@ -22,6 +22,8 @@ approvals, durable replay protection, and verified receipts.
   connection check; it does not enroll a client or set up policy-based approvals.
 - **Pair a client for ongoing use:** [Pair a client with a one-time invitation](#pair-a-client-with-a-one-time-invitation)
   creates client transport keys and the trusted host and receipt-key bundle.
+- **Install and test the three roles:** [Install and test operator, approver, and host](#install-and-test-operator-approver-and-host)
+  explains which binary each role uses and runs the complete local approval flow.
 - **Authorize and run an operation:** [Prepare an offline approval](#prepare-an-offline-approval)
   explains policy and signed operator/approver decisions; [Submit the approved
   diagnostic](#submit-the-approved-diagnostic) covers execution and receipt
@@ -103,6 +105,47 @@ create an SSH `known_hosts` entry from the agent's trusted public key, using
 ./shellless-agent-linux-amd64 -host-key ./host-key -client-key ./client-key.pub
 ./shellless-linux-amd64 -identity ./client-key -known-hosts ./known_hosts
 ```
+
+## Install and test operator, approver, and host
+
+Shellless has two executables and three roles. The **host** runs
+`shellless-agent`; the **operator** and **approver** both use the `shellless`
+client. Operator and approver authority comes from separate signing keys named
+in the host's signed policy. Keep those private keys with their respective
+people or accounts. A client's SSH transport key is a third, separate key and
+only authenticates the connection; pairing it does not grant either role.
+
+### Run the complete local test
+
+On a disposable Linux machine, build both programs and run the end-to-end
+workflow:
+
+```sh
+mkdir -p dist
+go build -o dist/shellless ./cmd/shellless
+go build -o dist/shellless-agent ./cmd/shellless-agent
+scripts/check-diagnostic dist/shellless dist/shellless-agent
+```
+
+The test creates temporary host, client, operator, approver, receipt, and
+policy-authority keys; signs a short-lived policy; starts a local agent; and
+checks the operator proposal, approver inspection and decision, and host
+authorization and execution. It also exercises rejection, replay-safe retry,
+receipt lookup, audit verification, and a confined read-only command with two
+approvals. Temporary state and keys are removed when the script exits. It
+requires Linux with `ssh-keygen`, `python3`, `grep`, Bubblewrap, and working
+unprivileged user namespaces. A missing kernel or Bubblewrap capability causes
+the confined command check to fail; run this on a supported Linux host rather
+than macOS or Windows.
+
+This is a local integration test, not a deployment. For an installed
+workstation host, follow [Workstation installation](docs/deploy-workstation.md)
+to verify and install the agent, pair a client, then use the
+[approval workflow](#prepare-an-offline-approval). For a dedicated headless
+host, see [Linux deployment](docs/deploy-linux.md). The client binary can be
+used by operator and approver accounts, but give each role only its own key
+and distribute the signed policy and authority public key to them through a
+trusted channel.
 
 ## Pair a client with a one-time invitation
 
